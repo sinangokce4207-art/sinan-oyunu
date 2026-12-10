@@ -4,11 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#11141a" />
-  <meta name="description" content="2.5D karanlık fantezi aksiyon oyunu — Aşama 2 dövüş hissi" />
+  <meta name="description" content="2.5D karanlık fantezi aksiyon oyunu — Aşama 3A" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Sinan — Dövüş Hissi (Aşama 2)</title>
+  <title>Sinan — Aşama 3A</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
@@ -45,16 +45,41 @@
         <span class="hud-chip-label">FPS</span>
         <span id="fps-value" class="hud-chip-value">--</span>
       </button>
+
+      <button
+        id="btn-debug-toggle"
+        class="hud-chip hud-chip-debug"
+        type="button"
+        aria-pressed="false"
+        aria-label="Hata ayıklama modunu aç veya kapat (F1)"
+        title="Hata ayıklama modu (F1)"
+      >
+        <span class="hud-chip-label">Hata Ayıkla</span>
+        <kbd class="hud-chip-kbd">F1</kbd>
+      </button>
     </div>
 
-    <div id="stamina-wrap" class="stamina-wrap" aria-label="Stamina">
-      <div class="stamina-header">
-        <span class="stamina-label">STAMİNA</span>
-        <span id="stamina-value" class="stamina-value">100</span>
+    <div class="hud-bars-row">
+      <div id="hp-wrap" class="resource-wrap hp-wrap" aria-label="Oyuncu canı">
+        <div class="resource-header">
+          <span class="resource-label">CAN</span>
+          <span id="hp-value" class="resource-value">100</span>
+        </div>
+        <div class="resource-track">
+          <div id="hp-trail" class="resource-trail"></div>
+          <div id="hp-fill" class="resource-fill hp-fill"></div>
+        </div>
       </div>
-      <div class="stamina-track">
-        <div id="stamina-trail" class="stamina-trail"></div>
-        <div id="stamina-fill" class="stamina-fill"></div>
+
+      <div id="stamina-wrap" class="resource-wrap stamina-wrap" aria-label="Stamina">
+        <div class="resource-header">
+          <span class="resource-label">STAMİNA</span>
+          <span id="stamina-value" class="resource-value">100</span>
+        </div>
+        <div class="resource-track">
+          <div id="stamina-trail" class="resource-trail"></div>
+          <div id="stamina-fill" class="resource-fill stamina-fill"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -65,14 +90,16 @@
   </div>
 
   <div id="world-overlay" class="world-overlay" aria-hidden="true"></div>
+  <div id="damage-vignette" class="damage-vignette" aria-hidden="true"></div>
+  <div id="death-fade" class="death-fade" aria-hidden="true"></div>
 
   <div id="combat-controls" class="combat-controls" data-ui="true">
     <button
       id="btn-attack-heavy"
       class="action-btn action-btn-heavy"
       type="button"
-      aria-label="Ağır saldırı (K)"
-      title="Ağır saldırı (K)"
+      aria-label="Ağır saldırı (K / Sağ tık)"
+      title="Ağır saldırı (K / Sağ tık)"
     >
       <svg class="action-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M14.5 17.5L3 6V3h3l11.5 11.5" />
@@ -103,8 +130,8 @@
       id="btn-attack-light"
       class="action-btn action-btn-light"
       type="button"
-      aria-label="Saldırı (J)"
-      title="Saldırı (J)"
+      aria-label="Saldırı (J / Sol tık)"
+      title="Saldırı (J / Sol tık)"
     >
       <svg class="action-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M20 4L9 15" />

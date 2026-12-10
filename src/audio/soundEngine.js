@@ -239,6 +239,119 @@ export function createSoundEngine(config) {
     };
   }
 
+  function playPlayerHurt() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = 0.16;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + dur);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(720, now);
+    filter.frequency.exponentialRampToValueAtTime(180, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.45, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  function playPlayerDeath() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = 0.72;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.48, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  function playCheckpoint() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const notes = [440, 554.37, 659.25];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.065;
+      const dur = 0.28;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.16, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+    });
+  }
+
+  function playEnemySwing() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = 0.11;
+
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1450, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + dur);
+    filter.Q.value = 2.6;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
   return {
     unlock,
     playSwing,
@@ -246,5 +359,9 @@ export function createSoundEngine(config) {
     playDummyDefeat,
     playRoll,
     playStaminaEmpty,
+    playPlayerHurt,
+    playPlayerDeath,
+    playCheckpoint,
+    playEnemySwing,
   };
 }

@@ -1,8 +1,10 @@
+import { ENEMY_STATE_LABELS } from '../game/enemyLogic.js';
+
 // Arayüz katmanı:
-// - Sol üst: kamera açısı (56° / 64°), açılıp kapanabilir FPS göstergesi ve Stamina barı
-// - Sol yarı: dokunulan yerde beliren sanal joystick
-// - Sağ alt: Saldırı, Ağır, Yuvarlan dokunmatik butonları (çoklu dokunma uyumlu)
-// - Dünya üstü katman: kukla can barları ve uçan hasar sayıları
+// - Sol üst: kamera açısı (56° / 64° / 45°), FPS göstergesi, Hata Ayıklama (F1) butonu, Can ve Stamina barları
+// - Sol yarı: sanal joystick
+// - Sağ alt: Saldırı, Ağır, Yuvarlan dokunmatik butonları
+// - Dünya üstü katman: kukla can barları, hasar almış düşman can barları, debug durum etiketleri ve uçan hasar sayıları
 
 function clamp(v, min, max) {
   return v < min ? min : (v > max ? max : v);
@@ -11,7 +13,9 @@ function clamp(v, min, max) {
 export function createHud({
   config,
   initialAngleDeg,
+  initialDebugMode = false,
   onToggleCameraAngle,
+  onToggleDebug,
   onCombatAction,
   onUserGesture,
 }) {
@@ -19,6 +23,12 @@ export function createHud({
   const angleValueEl = document.getElementById('camera-angle-value');
   const fpsBtn = document.getElementById('btn-fps-toggle');
   const fpsValueEl = document.getElementById('fps-value');
+  const debugBtn = document.getElementById('btn-debug-toggle');
+
+  const hpWrap = document.getElementById('hp-wrap');
+  const hpValueEl = document.getElementById('hp-value');
+  const hpFillEl = document.getElementById('hp-fill');
+  const hpTrailEl = document.getElementById('hp-trail');
 
   const staminaWrap = document.getElementById('stamina-wrap');
   const staminaValueEl = document.getElementById('stamina-value');
@@ -30,6 +40,8 @@ export function createHud({
   const joystickKnob = document.getElementById('joystick-knob');
 
   const worldOverlay = document.getElementById('world-overlay');
+  const damageVignette = document.getElementById('damage-vignette');
+  const deathFade = document.getElementById('death-fade');
 
   const lightBtn = document.getElementById('btn-attack-light');
   const heavyBtn = document.getElementById('btn-attack-heavy');
@@ -44,17 +56,21 @@ export function createHud({
   let currentFps = 0;
   let lastJoyActive = false;
 
+  let hpTrailRatio = 1;
+  let lastDisplayedHp = null;
   let staminaTrailRatio = 1;
   let lastDisplayedStamina = null;
 
   const dummyBarPool = [];
+  const enemyBarPool = [];
+  const enemyLabelPool = [];
   const damageFloatPool = [];
 
   function blockCanvasTouch(event) {
     event.stopPropagation();
   }
 
-  for (const el of [angleBtn, fpsBtn]) {
+  for (const el of [angleBtn, fpsBtn, debugBtn]) {
     el.addEventListener('pointerdown', (e) => {
       blockCanvasTouch(e);
       onUserGesture?.();
@@ -84,7 +100,6 @@ export function createHud({
     btn.addEventListener('pointercancel', releasePressed);
     btn.addEventListener('pointerleave', releasePressed);
 
-    // Klavye/ekran okuyucu erişilebilirliği (yalnızca işaretçi tıklaması dışı)
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       btn.blur();
@@ -101,6 +116,12 @@ export function createHud({
 
   function setCameraAngle(angleDeg) {
     angleValueEl.textContent = `${Math.round(angleDeg)}°`;
+  }
+
+  function setDebugMode(enabled) {
+    const active = Boolean(enabled);
+    debugBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    debugBtn.classList.toggle('is-active', active);
   }
 
   function applyFpsVisibility() {
@@ -121,6 +142,14 @@ export function createHud({
     fpsBtn.blur();
     fpsVisible = !fpsVisible;
     applyFpsVisibility();
+  });
+
+  debugBtn.addEventListener('click', () => {
+    debugBtn.blur();
+    const nextState = onToggleDebug?.();
+    if (typeof nextState === 'boolean') {
+      setDebugMode(nextState);
+    }
   });
 
   function updateFps(nowMs) {
@@ -155,6 +184,44 @@ export function createHud({
     }
   }
 
+  function updatePlayerHealth(playerState, cfg, rawDt) {
+    const ratio = clamp(playerState.hp / Math.max(playerState.maxHp, 1), 0, 1);
+    if (ratio < hpTrailRatio) {
+      hpTrailRatio = Math.max(ratio, hpTrailRatio - rawDt * 0.75);
+    } else {
+      hpTrailRatio = ratio;
+    }
+
+    hpFillEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    hpTrailEl.style.transform = `scaleX(${hpTrailRatio.toFixed(4)})`;
+
+    const intVal = Math.ceil(playerState.hp);
+    if (intVal !== lastDisplayedHp) {
+      lastDisplayedHp = intVal;
+      hpValueEl.textContent = String(intVal);
+    }
+
+    hpWrap.classList.toggle('is-hurt-flash', playerState.hitFlashTimer > 0);
+
+    // Kırmızı hasar vinyeti
+    const flashMax = Math.max(cfg.combat.playerHealth.hitFlashDurationMs / 1000, 1e-4);
+    const vigOpacity = clamp(playerState.hitFlashTimer / flashMax, 0, 1) * 0.9;
+    damageVignette.style.opacity = vigOpacity.toFixed(3);
+
+    // Ölümde 1 saniyede kararma, doğunca açılma
+    if (playerState.dead) {
+      const fadeDur = Math.max(cfg.combat.death.fadeDurationMs / 1000, 1e-4);
+      const t = clamp(playerState.deathTimer / fadeDur, 0, 1);
+      deathFade.style.opacity = t.toFixed(3);
+    } else if (playerState.respawnFadeInTimer > 0) {
+      const inDur = Math.max(cfg.combat.death.respawnFadeInMs / 1000, 1e-4);
+      const t = clamp(playerState.respawnFadeInTimer / inDur, 0, 1);
+      deathFade.style.opacity = t.toFixed(3);
+    } else {
+      deathFade.style.opacity = '0';
+    }
+  }
+
   function updateStamina(staminaState, combatState, cfg, rawDt) {
     const ratio = clamp(staminaState.current / Math.max(staminaState.max, 1), 0, 1);
     if (ratio < staminaTrailRatio) {
@@ -175,20 +242,19 @@ export function createHud({
     staminaWrap.classList.toggle('is-low-flash', staminaState.lowFlashTimer > 0);
 
     const isRolling = combatState.action.type === 'roll';
+    const isDead = combatState.player.dead;
     lightBtn.classList.toggle('is-insufficient', staminaState.current < cfg.combat.light.staminaCost);
     heavyBtn.classList.toggle('is-insufficient', staminaState.current < cfg.combat.heavy.staminaCost);
     rollBtn.classList.toggle('is-insufficient', staminaState.current < cfg.combat.roll.staminaCost);
 
-    lightBtn.classList.toggle('is-locked', isRolling);
-    heavyBtn.classList.toggle('is-locked', isRolling);
-    rollBtn.classList.toggle('is-locked', isRolling);
+    lightBtn.classList.toggle('is-locked', isRolling || isDead);
+    heavyBtn.classList.toggle('is-locked', isRolling || isDead);
+    rollBtn.classList.toggle('is-locked', isRolling || isDead);
   }
 
-  function ensureDummyBar(index) {
-    if (dummyBarPool[index]) return dummyBarPool[index];
-
+  function createHpBarElement(className) {
     const root = document.createElement('div');
-    root.className = 'dummy-hp-bar';
+    root.className = className;
     root.style.display = 'none';
 
     const lag = document.createElement('div');
@@ -200,9 +266,32 @@ export function createHud({
     root.appendChild(fill);
     worldOverlay.appendChild(root);
 
-    const entry = { root, lag, fill, lagRatio: 1 };
-    dummyBarPool[index] = entry;
-    return entry;
+    return { root, lag, fill, lagRatio: 1 };
+  }
+
+  function ensureDummyBar(index) {
+    if (!dummyBarPool[index]) {
+      dummyBarPool[index] = createHpBarElement('dummy-hp-bar');
+    }
+    return dummyBarPool[index];
+  }
+
+  function ensureEnemyBar(index) {
+    if (!enemyBarPool[index]) {
+      enemyBarPool[index] = createHpBarElement('enemy-hp-bar');
+    }
+    return enemyBarPool[index];
+  }
+
+  function ensureEnemyDebugLabel(index) {
+    if (!enemyLabelPool[index]) {
+      const el = document.createElement('div');
+      el.className = 'enemy-debug-label';
+      el.style.display = 'none';
+      worldOverlay.appendChild(el);
+      enemyLabelPool[index] = el;
+    }
+    return enemyLabelPool[index];
   }
 
   function spawnDamageNumber(worldX, worldY, worldZ, amount, isHeavy = false) {
@@ -238,7 +327,8 @@ export function createHud({
 
   const _projOut = { x: 0, y: 0, visible: false };
 
-  function updateWorldOverlay(dummies, projectFn, viewW, viewH, rawDt) {
+  function updateWorldOverlay(dummies, enemies, debugMode, projectFn, viewW, viewH, rawDt) {
+    // 1. Test kuklaları can barları
     for (let i = 0; i < dummies.length; i++) {
       const d = dummies[i];
       const bar = ensureDummyBar(i);
@@ -268,6 +358,49 @@ export function createHud({
       bar.lag.style.transform = `scaleX(${bar.lagRatio.toFixed(4)})`;
     }
 
+    // 2. Düşman can barları (sadece hasar aldıktan sonra görünür) ve hata ayıklama durum etiketleri
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      const bar = ensureEnemyBar(i);
+      const dbgLabel = ensureEnemyDebugLabel(i);
+
+      const showBar = e.alive && e.hasTakenDamage && e.hp < e.maxHp;
+      const showDbg = Boolean(debugMode && (e.alive || e.state === 'dying'));
+
+      if (showBar || showDbg) {
+        projectFn(e.x, e.height + 3.6, e.z, _projOut);
+      }
+
+      if (showBar && _projOut.visible) {
+        const hpRatio = clamp(e.hp / Math.max(e.maxHp, 1), 0, 1);
+        if (hpRatio < bar.lagRatio) {
+          bar.lagRatio = Math.max(hpRatio, bar.lagRatio - rawDt * 1.15);
+        } else {
+          bar.lagRatio = hpRatio;
+        }
+        bar.root.style.display = 'block';
+        bar.root.style.transform = `translate3d(${_projOut.x.toFixed(1)}px, ${_projOut.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        bar.fill.style.transform = `scaleX(${hpRatio.toFixed(4)})`;
+        bar.lag.style.transform = `scaleX(${bar.lagRatio.toFixed(4)})`;
+      } else {
+        bar.root.style.display = 'none';
+        if (!e.alive || !e.hasTakenDamage) bar.lagRatio = 1;
+      }
+
+      if (showDbg && _projOut.visible) {
+        const yOffset = showBar ? -12 : -2;
+        const labelText = ENEMY_STATE_LABELS[e.state] || e.state;
+        if (dbgLabel.textContent !== labelText) {
+          dbgLabel.textContent = labelText;
+        }
+        dbgLabel.style.display = 'block';
+        dbgLabel.style.transform = `translate3d(${_projOut.x.toFixed(1)}px, ${(_projOut.y + yOffset).toFixed(1)}px, 0) translate(-50%, -100%)`;
+      } else {
+        dbgLabel.style.display = 'none';
+      }
+    }
+
+    // 3. Uçan hasar sayıları
     for (let i = 0; i < damageFloatPool.length; i++) {
       const f = damageFloatPool[i];
       if (!f.active) continue;
@@ -306,12 +439,15 @@ export function createHud({
   }
 
   setCameraAngle(initialAngleDeg);
+  setDebugMode(initialDebugMode);
   applyFpsVisibility();
 
   return {
     setCameraAngle,
+    setDebugMode,
     updateFps,
     updateJoystick,
+    updatePlayerHealth,
     updateStamina,
     spawnDamageNumber,
     updateWorldOverlay,

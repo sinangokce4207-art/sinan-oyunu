@@ -9,11 +9,13 @@ export function createInputManager({
   canvas,
   config,
   onToggleCameraAngle,
+  onToggleDebug,
   onZoomDelta,
   onCombatAction,
   onUserGesture,
 }) {
   const keys = new Set();
+  let leftMouseHeld = false;
 
   // Dokunma durumları: pointerId -> { x, y, startX, startY }
   const activeTouches = new Map();
@@ -107,6 +109,21 @@ export function createInputManager({
 
   function onPointerDown(event) {
     onUserGesture?.();
+
+    if (event.pointerType === 'mouse') {
+      if (event.target && event.target.closest && event.target.closest('[data-ui="true"]')) {
+        return;
+      }
+      if (event.button === 0) {
+        leftMouseHeld = true;
+        onCombatAction?.('light');
+      } else if (event.button === 2) {
+        event.preventDefault();
+        onCombatAction?.('heavy');
+      }
+      return;
+    }
+
     if (!isTouchLikePointer(event)) return;
     if (event.target && event.target.closest && event.target.closest('[data-ui="true"]')) {
       return;
@@ -195,6 +212,13 @@ export function createInputManager({
   }
 
   function onPointerEnd(event) {
+    if (event.pointerType === 'mouse') {
+      if (event.button === 0) {
+        leftMouseHeld = false;
+      }
+      return;
+    }
+
     if (!isTouchLikePointer(event)) return;
     if (!activeTouches.has(event.pointerId)) return;
 
@@ -211,9 +235,21 @@ export function createInputManager({
     }
   }
 
+  function onContextMenu(event) {
+    event.preventDefault();
+  }
+
   function onKeyDown(event) {
     onUserGesture?.();
     const code = event.code;
+    if (code === 'F1' || event.key === 'F1') {
+      event.preventDefault();
+      if (!event.repeat) {
+        onToggleDebug?.();
+      }
+      return;
+    }
+
     if (code === 'KeyC' && !event.repeat) {
       onToggleCameraAngle?.();
       return;
@@ -249,6 +285,7 @@ export function createInputManager({
 
   function clearInputs() {
     keys.clear();
+    leftMouseHeld = false;
     activeTouches.clear();
     pinchIds = null;
     lastPinchDist = 0;
@@ -272,11 +309,12 @@ export function createInputManager({
   }
 
   canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+  canvas.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('pointermove', onPointerMove, { passive: false });
   window.addEventListener('pointerup', onPointerEnd);
   window.addEventListener('pointercancel', onPointerEnd);
   canvas.addEventListener('wheel', onWheel, { passive: false });
-  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', clearInputs);
   document.addEventListener('visibilitychange', onVisibilityChange);
@@ -315,13 +353,18 @@ export function createInputManager({
     };
   }
 
+  function isLightAttackHeld() {
+    return leftMouseHeld;
+  }
+
   function dispose() {
     canvas.removeEventListener('pointerdown', onPointerDown);
+    canvas.removeEventListener('contextmenu', onContextMenu);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerEnd);
     window.removeEventListener('pointercancel', onPointerEnd);
     canvas.removeEventListener('wheel', onWheel);
-    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', clearInputs);
     document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -330,6 +373,7 @@ export function createInputManager({
   return {
     getMoveVector,
     getJoystickVisualState,
+    isLightAttackHeld,
     dispose,
   };
 }

@@ -1,4 +1,6 @@
-// Tüm oyun, dünya, karakter, kamera ve kontrol ayarları tek merkezde toplanmıştır.
+import { ENEMY_TYPES } from './game/enemyTypes.js';
+
+// Tüm oyun, dünya, karakter, kamera, kontrol, dövüş, düşman ve hata ayıklama ayarları tek merkezdedir.
 // Ölçek kuralı: 1 birim = 10 cm (10 birim = 1 metre).
 
 export const CONFIG = Object.freeze({
@@ -12,7 +14,7 @@ export const CONFIG = Object.freeze({
   }),
 
   character: Object.freeze({
-    height: 20,           // ~2.0 m
+    height: 20,           // ~2.0 m iri yapılı ana karakter
     radius: 4.2,          // ~84 cm genişlik
     moveSpeed: 50,        // birim/saniye (5 m/s)
     turnSpeed: 14,        // Hareket yönüne yumuşak dönüş katsayısı (1/sn)
@@ -23,12 +25,11 @@ export const CONFIG = Object.freeze({
 
   camera: Object.freeze({
     fov: 30,              // Dar perspektif görüş açısı (derece)
-    anglesDeg: Object.freeze([56, 64]), // Zemin düzlemine göre yükseklik açıları
-    defaultAngleIndex: 0, // Başlangıç açısı: 56°
+    anglesDeg: Object.freeze([45, 56, 64]), // Zemin düzlemine göre yükseklik açıları
+    defaultAngleIndex: 1, // Başlangıç açısı: 56° (döngü: 56° -> 64° -> 45°)
     angleSmoothness: 8,   // Açı değişimi yumuşak geçiş katsayısı
     followSmoothness: 9,  // Karakter takip yumuşaklığı
     zoom: Object.freeze({
-      // Varsayılan yakınlık: 30° FOV ve 56°/64° açılarda 20 birimlik karakter ekran yüksekliğinin ~1/6'sı görünür.
       defaultDistance: 165,
       minDistance: 80,
       maxDistance: 420,
@@ -101,6 +102,12 @@ export const CONFIG = Object.freeze({
     characterBodyColor: 0x4a556a,
     characterTrimColor: 0x8d99b0,
     characterFrontColor: 0xf2bf63,
+    characterSkinColor: 0xb98a6b,
+    characterHairColor: 0x1a1c22,
+    characterPantsColor: 0x2a2f3a,
+    characterBootColor: 0x211b18,
+    characterWrapColor: 0xc9beaa,
+    characterBeltColor: 0x4b3324,
     swordBladeColor: 0xcbd3e0,
     swordGuardColor: 0xd8a454,
     swordGripColor: 0x3b2c24,
@@ -108,6 +115,8 @@ export const CONFIG = Object.freeze({
     trailHeavyColor: 0xf07846,
     dummyBodyColor: 0x6b5344,
     dummyTrimColor: 0x454e5e,
+    checkpointIdleColor: 0x6ea8c9,
+    checkpointActiveColor: 0xf2bf63,
     fogNear: 1800,
     fogFar: 7500,
   }),
@@ -117,8 +126,24 @@ export const CONFIG = Object.freeze({
     fpsSampleWindowMs: 250,
   }),
 
-  // Aşama 2: Dövüş hissi, saldırılar, yuvarlanma, stamina, kuklalar, sarsıntı ve ses ayarları
+  // Aşama 2 + Aşama 3A: Dövüş hissi, oyuncu canı, ölüm/doğma, stamina ve kuklalar
   combat: Object.freeze({
+    playerHealth: Object.freeze({
+      maxHp: 100,
+      hitFlashDurationMs: 170,
+      hitKnockback: 7.5,      // Düşman vurunca hafif geri itilme (birim)
+      knockbackDecay: 16,
+      hitShakeIntensity: 2.9,
+      hitShakeDurationMs: 160,
+      hitStopMs: 45,
+    }),
+
+    death: Object.freeze({
+      fadeDurationMs: 1000,   // Ölünce ekranın kararma süresi (ms)
+      respawnFadeInMs: 360,   // Doğunca ekranın açılma süresi (ms)
+      respawnEnemiesOnPlayerDeath: true, // true: ölü düşmanlar doğar, false: ölü kalır
+    }),
+
     stamina: Object.freeze({
       max: 100,
       regenDelayMs: 700,      // Harcama sonrası bekleme süresi (ms)
@@ -144,7 +169,7 @@ export const CONFIG = Object.freeze({
       staminaCost: 12,
       range: 14,              // Vuruş yayı menzili (birim)
       arcAngleDeg: 118,       // Vuruş yayı açısı (derece)
-      knockback: 6.5,         // Kukla geri itilme mesafesi (birim)
+      knockback: 6.5,         // Geri itilme mesafesi (birim)
       swings: Object.freeze([
         Object.freeze({ startDeg: -76, endDeg: 82,  tiltRad: 0.08 }),
         Object.freeze({ startDeg: 82,  endDeg: -76, tiltRad: -0.08 }),
@@ -205,5 +230,29 @@ export const CONFIG = Object.freeze({
     audio: Object.freeze({
       masterVolume: 0.34,
     }),
+  }),
+
+  // Kontrol noktaları (başlangıç noktası ilk kontrol noktasıdır; 15 birim yaklaşınca aktifleşir)
+  checkpoints: Object.freeze({
+    activationRadius: 15,
+    points: Object.freeze([
+      Object.freeze({ id: 'cp-near-spawn', x: -30, z: 24,    label: 'Başlangıç Kampı' }),
+      Object.freeze({ id: 'cp-north-5000', x: 0,   z: -4710, label: 'Kuzey Sınırı' }),
+    ]),
+  }),
+
+  // Düşman ayarları ve başlangıç yerleşimi (~5000 birim kuzeyde 3 iskelet grubu)
+  enemies: Object.freeze({
+    types: ENEMY_TYPES,
+    interruptWindupOnLightHit: true, // true: hafif vuruş hazırlıktaki düşmanı bozar
+    spawns: Object.freeze([
+      Object.freeze({ id: 'skeleton-1', type: 'skeleton', x: 0,   z: -4890 }),
+      Object.freeze({ id: 'skeleton-2', type: 'skeleton', x: -42, z: -4920 }),
+      Object.freeze({ id: 'skeleton-3', type: 'skeleton', x: 42,  z: -4920 }),
+    ]),
+  }),
+
+  debug: Object.freeze({
+    enabledByDefault: false,
   }),
 });

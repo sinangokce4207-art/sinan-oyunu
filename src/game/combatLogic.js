@@ -1,18 +1,16 @@
 import {
+  createEnemiesState,
+  damageEnemy,
+  resetEnemiesOnPlayerRespawn,
+  stepEnemies,
+} from './enemyLogic.js';
+import {
   clampEntityToBounds,
   normalizeAngleDelta,
   resolveCircleAabbCollisions,
 } from './worldLogic.js';
 
-// Saf dövüş mantığı (DOM ve Three.js bağımlılığı içermez):
-// - 3 vuruşluk hafif kombo + girdi tamponu
-// - Ağır saldırı
-// - 3 evreli saldırı (hazırlık / aktif / toparlanma), yay vuruş alanı, hedef başına tek vuruş
-// - Hafif yardımcı nişan (25 birim, 60° koni)
-// - Yuvarlanma (400 ms, 30 birim, ilk 250 ms dokunulmazlık, bitmeden saldırı yok)
-// - Stamina (100 birim, 700 ms bekleme, 35/sn dolum)
-// - 3 test kuklası (100 can, geri itilme, beyaz parlama, sallanma, 4 sn yeniden doğma)
-// - Vuruş duraksaması (hit stop: hafif 50 ms, ağır 110 ms)
+// Saf dövüş, oyuncu canı, ölüm/yeniden doğma ve kontrol noktası mantığı (DOM / Three.js bağımsız).
 
 function clamp(v, min, max) {
   return v < min ? min : (v > max ? max : v);
@@ -43,8 +41,36 @@ function createDummies(config) {
   }));
 }
 
+function createCheckpoints(config) {
+  return config.checkpoints.points.map((cp) => ({
+    id: cp.id,
+    x: cp.x,
+    z: cp.z,
+    label: cp.label,
+    activated: false,
+  }));
+}
+
 export function createCombatState(config) {
+  const maxHp = config.combat.playerHealth.maxHp;
   return {
+    player: {
+      hp: maxHp,
+      maxHp,
+      hitFlashTimer: 0,
+      kbVx: 0,
+      kbVz: 0,
+      dead: false,
+      deathTimer: 0,
+      respawnFadeInTimer: 0,
+    },
+    checkpoints: createCheckpoints(config),
+    activeCheckpoint: {
+      id: 'origin',
+      x: config.character.spawnX,
+      z: config.character.spawnZ,
+      label: 'Başlangıç',
+    },
     stamina: {
       current: config.combat.stamina.max,
       max: config.combat.stamina.max,
@@ -87,11 +113,16 @@ export function createCombatState(config) {
       fadeDuration: 0.16,
     },
     dummies: createDummies(config),
+    enemies: createEnemiesState(config),
   };
 }
 
 export function queueCombatAction(combatState, actionType, config) {
   if (actionType !== 'light' && actionType !== 'heavy' && actionType !== 'roll') {
+    return false;
+  }
+
+  if (combatState.player.dead) {
     return false;
   }
 
@@ -107,7 +138,7 @@ export function queueCombatAction(combatState, actionType, config) {
   return true;
 }
 
-function findAimAssistYaw(char, inputMove, dummies, config) {
+function findAimAssistYaw(char, inputMove, dummies, enemies, config) {
   const hasInput = Math.hypot(inputMove.x || 0, inputMove.y || 0) > 0.15;
   let dirX = Math.sin(char.yaw);
   let dirZ = Math.cos(char.yaw);
@@ -123,32 +154,36 @@ function findAimAssistYaw(char, inputMove, dummies, config) {
   const maxRange = config.combat.aimAssist.range;
   const halfConeRad = (config.combat.aimAssist.coneAngleDeg * 0.5) * (Math.PI / 180);
 
-  let bestDummy = null;
+  let bestTarget = null;
   let bestScore = Infinity;
 
-  for (let i = 0; i < dummies.length; i++) {
-    const d = dummies[i];
-    if (!d.alive) continue;
+  const scanList = (list) => {
+    for (let i = 0; i < list.length; i++) {
+      const target = list[i];
+      if (!target.alive) continue;
 
-    const dx = d.x - char.x;
-    const dz = d.z - char.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist > maxRange || dist < 1e-4) continue;
+      const dx = target.x - char.x;
+      const dz = target.z - char.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxRange || dist < 1e-4) continue;
 
-    const dot = clamp((dx * dirX + dz * dirZ) / dist, -1, 1);
-    const angle = Math.acos(dot);
-    if (angle > halfConeRad) continue;
+      const dot = clamp((dx * dirX + dz * dirZ) / dist, -1, 1);
+      const angle = Math.acos(dot);
+      if (angle > halfConeRad) continue;
 
-    // Açıya öncelik veren hafif skor (yakın mesafe küçük eşitlik bozar)
-    const score = angle + (dist / maxRange) * 0.15;
-    if (score < bestScore) {
-      bestScore = score;
-      bestDummy = d;
+      const score = angle + (dist / maxRange) * 0.15;
+      if (score < bestScore) {
+        bestScore = score;
+        bestTarget = target;
+      }
     }
-  }
+  };
 
-  if (bestDummy) {
-    const toTargetYaw = Math.atan2(bestDummy.x - char.x, bestDummy.z - char.z);
+  scanList(dummies);
+  scanList(enemies);
+
+  if (bestTarget) {
+    const toTargetYaw = Math.atan2(bestTarget.x - char.x, bestTarget.z - char.z);
     const delta = normalizeAngleDelta(toTargetYaw - char.yaw);
     return char.yaw + delta * config.combat.aimAssist.turnStrength;
   }
@@ -163,6 +198,8 @@ function getActionStaminaCost(type, config) {
 }
 
 function tryStartAction(type, combatState, worldState, inputMove, config, events) {
+  if (combatState.player.dead) return false;
+
   const cost = getActionStaminaCost(type, config);
   if (combatState.stamina.current < cost) {
     combatState.stamina.lowFlashTimer = 0.28;
@@ -224,7 +261,7 @@ function tryStartAction(type, combatState, worldState, inputMove, config, events
     act.arcAngleDeg = spec.arcAngleDeg;
     act.knockback = spec.knockback;
     act.hitTargetIds.clear();
-    act.aimTargetYaw = findAimAssistYaw(char, inputMove, combatState.dummies, config);
+    act.aimTargetYaw = findAimAssistYaw(char, inputMove, combatState.dummies, combatState.enemies, config);
     act.isInvulnerable = false;
     act.invulnElapsed = 0;
 
@@ -248,7 +285,7 @@ function tryStartAction(type, combatState, worldState, inputMove, config, events
   act.arcAngleDeg = spec.arcAngleDeg;
   act.knockback = spec.knockback;
   act.hitTargetIds.clear();
-  act.aimTargetYaw = findAimAssistYaw(char, inputMove, combatState.dummies, config);
+  act.aimTargetYaw = findAimAssistYaw(char, inputMove, combatState.dummies, combatState.enemies, config);
   act.isInvulnerable = false;
   act.invulnElapsed = 0;
 
@@ -272,57 +309,65 @@ function beginTrail(combatState, act) {
   t.fadeTimer = t.fadeDuration;
 }
 
+function isTargetInAttackArc(char, target, range, halfArcRad, fx, fz) {
+  const dx = target.x - char.x;
+  const dz = target.z - char.z;
+  const dist = Math.hypot(dx, dz);
+
+  if (dist > range + target.radius) return null;
+
+  if (dist > 1e-4) {
+    const dot = clamp((dx * fx + dz * fz) / dist, -1, 1);
+    const angle = Math.acos(dot);
+    const radiusAngPad = Math.asin(clamp((target.radius * 0.7) / Math.max(dist, target.radius), 0, 1));
+    if (angle > halfArcRad + radiusAngPad) return null;
+  }
+
+  return {
+    kx: dist > 1e-4 ? dx / dist : fx,
+    kz: dist > 1e-4 ? dz / dist : fz,
+  };
+}
+
 function evaluateArcHits(combatState, worldState, config, events) {
   const act = combatState.action;
   const char = worldState.character;
   const dummies = combatState.dummies;
+  const enemies = combatState.enemies;
 
   const fx = Math.sin(char.yaw);
   const fz = Math.cos(char.yaw);
   const halfArcRad = (act.arcAngleDeg * 0.5) * (Math.PI / 180);
+  const isHeavy = act.type === 'heavy';
+  const hitStopSec = (isHeavy ? config.combat.hitStop.heavyMs : config.combat.hitStop.lightMs) / 1000;
 
   for (let i = 0; i < dummies.length; i++) {
     const d = dummies[i];
     if (!d.alive || act.hitTargetIds.has(d.id)) continue;
 
-    const dx = d.x - char.x;
-    const dz = d.z - char.z;
-    const dist = Math.hypot(dx, dz);
+    const hitVec = isTargetInAttackArc(char, d, act.range, halfArcRad, fx, fz);
+    if (!hitVec) continue;
 
-    if (dist > act.range + d.radius) continue;
-
-    if (dist > 1e-4) {
-      const dot = clamp((dx * fx + dz * fz) / dist, -1, 1);
-      const angle = Math.acos(dot);
-      const radiusAngPad = Math.asin(clamp((d.radius * 0.7) / Math.max(dist, d.radius), 0, 1));
-      if (angle > halfArcRad + radiusAngPad) continue;
-    }
-
-    // Her savaş hareketi aynı hedefe en fazla bir kez vurur.
     act.hitTargetIds.add(d.id);
     d.hp = Math.max(0, d.hp - act.damage);
 
-    const kx = dist > 1e-4 ? dx / dist : fx;
-    const kz = dist > 1e-4 ? dz / dist : fz;
-
     const decay = config.combat.dummies.knockbackDecay;
     const initialSpeed = act.knockback * decay;
-    d.kbVx += kx * initialSpeed;
-    d.kbVz += kz * initialSpeed;
+    d.kbVx += hitVec.kx * initialSpeed;
+    d.kbVz += hitVec.kz * initialSpeed;
 
     d.flashTimer = config.combat.dummies.flashDurationMs / 1000;
     d.wobbleDuration = config.combat.dummies.wobbleDurationMs / 1000;
     d.wobbleTimer = d.wobbleDuration;
-    d.wobbleDirX = kx;
-    d.wobbleDirZ = kz;
-    d.wobbleIntensity = act.type === 'heavy' ? 1.35 : 0.9;
+    d.wobbleDirX = hitVec.kx;
+    d.wobbleDirZ = hitVec.kz;
+    d.wobbleIntensity = isHeavy ? 1.35 : 0.9;
 
-    const isHeavy = act.type === 'heavy';
-    const hitStopSec = (isHeavy ? config.combat.hitStop.heavyMs : config.combat.hitStop.lightMs) / 1000;
     combatState.hitStopTimer = Math.max(combatState.hitStopTimer, hitStopSec);
 
     events.push({
       type: 'hit',
+      targetKind: 'dummy',
       attackType: act.type,
       comboIndex: act.comboIndex,
       damage: act.damage,
@@ -330,8 +375,8 @@ function evaluateArcHits(combatState, worldState, config, events) {
       x: d.x,
       y: d.height,
       z: d.z,
-      dirX: kx,
-      dirZ: kz,
+      dirX: hitVec.kx,
+      dirZ: hitVec.kz,
       isHeavy,
     });
 
@@ -341,6 +386,47 @@ function evaluateArcHits(combatState, worldState, config, events) {
       d.kbVx = 0;
       d.kbVz = 0;
       events.push({ type: 'dummyDefeated', dummyId: d.id, x: d.x, z: d.z });
+    }
+  }
+
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e.alive || act.hitTargetIds.has(e.id)) continue;
+
+    const hitVec = isTargetInAttackArc(char, e, act.range, halfArcRad, fx, fz);
+    if (!hitVec) continue;
+
+    act.hitTargetIds.add(e.id);
+    const dmgRes = damageEnemy(e, {
+      damage: act.damage,
+      attackType: act.type,
+      dirX: hitVec.kx,
+      dirZ: hitVec.kz,
+      config,
+    });
+
+    combatState.hitStopTimer = Math.max(combatState.hitStopTimer, hitStopSec);
+
+    events.push({
+      type: 'hit',
+      targetKind: 'enemy',
+      attackType: act.type,
+      comboIndex: act.comboIndex,
+      damage: act.damage,
+      enemyId: e.id,
+      x: e.x,
+      y: e.height,
+      z: e.z,
+      dirX: hitVec.kx,
+      dirZ: hitVec.kz,
+      isHeavy,
+    });
+
+    if (dmgRes.interrupted) {
+      events.push({ type: 'enemyInterrupted', enemyId: e.id });
+    }
+    if (dmgRes.defeated) {
+      events.push({ type: 'enemyDefeated', enemyId: e.id, x: e.x, z: e.z });
     }
   }
 }
@@ -385,9 +471,76 @@ function updateDummies(dummies, worldState, simDt, config) {
   }
 }
 
+export function applyDamageToPlayer(combatState, { damage, dirX = 0, dirZ = 1 }, config, events) {
+  const p = combatState.player;
+  if (p.dead || combatState.action.isInvulnerable || damage <= 0) {
+    return false;
+  }
+
+  const phCfg = config.combat.playerHealth;
+  p.hp = Math.max(0, p.hp - damage);
+  p.hitFlashTimer = phCfg.hitFlashDurationMs / 1000;
+
+  const kbSpeed = phCfg.hitKnockback * phCfg.knockbackDecay;
+  p.kbVx += dirX * kbSpeed;
+  p.kbVz += dirZ * kbSpeed;
+
+  combatState.hitStopTimer = Math.max(combatState.hitStopTimer, phCfg.hitStopMs / 1000);
+
+  events.push({
+    type: 'playerHit',
+    damage,
+    dirX,
+    dirZ,
+    hp: p.hp,
+  });
+
+  if (p.hp <= 0) {
+    p.dead = true;
+    p.deathTimer = 0;
+    combatState.bufferedAction = null;
+    combatState.comboNextIndex = 0;
+    combatState.comboWindowTimer = 0;
+    combatState.trail.active = false;
+    combatState.action.type = 'idle';
+    combatState.action.phase = 'none';
+    combatState.action.isInvulnerable = false;
+    events.push({ type: 'playerDied' });
+  }
+
+  return true;
+}
+
+function checkCheckpoints(combatState, worldState, config, events) {
+  const char = worldState.character;
+  const actRad = config.checkpoints.activationRadius;
+
+  for (let i = 0; i < combatState.checkpoints.length; i++) {
+    const cp = combatState.checkpoints[i];
+    const dist = Math.hypot(char.x - cp.x, char.z - cp.z);
+    if (dist <= actRad && combatState.activeCheckpoint.id !== cp.id) {
+      for (let j = 0; j < combatState.checkpoints.length; j++) {
+        combatState.checkpoints[j].activated = combatState.checkpoints[j].id === cp.id;
+      }
+      combatState.activeCheckpoint = {
+        id: cp.id,
+        x: cp.x,
+        z: cp.z,
+        label: cp.label,
+      };
+      events.push({ type: 'checkpointActivated', checkpointId: cp.id, label: cp.label });
+    }
+  }
+}
+
 export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
   const events = [];
   if (rawDt < 0) rawDt = 0;
+
+  const p = combatState.player;
+  p.hitFlashTimer = Math.max(0, p.hitFlashTimer - rawDt);
+  p.respawnFadeInTimer = Math.max(0, p.respawnFadeInTimer - rawDt);
+  combatState.stamina.lowFlashTimer = Math.max(0, combatState.stamina.lowFlashTimer - rawDt);
 
   // Vuruş duraksaması (hit stop)
   let simDt = rawDt;
@@ -396,7 +549,59 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
     simDt = rawDt * config.combat.hitStop.timeScale;
   }
 
-  combatState.stamina.lowFlashTimer = Math.max(0, combatState.stamina.lowFlashTimer - rawDt);
+  // Oyuncu ölü ise yere yıkılma + 1 sn kararma + kontrol noktasında yeniden doğma
+  if (p.dead) {
+    p.deathTimer += rawDt;
+
+    if (simDt > 0) {
+      const damp = Math.exp(-config.combat.playerHealth.knockbackDecay * simDt);
+      p.kbVx *= damp;
+      p.kbVz *= damp;
+      updateDummies(combatState.dummies, worldState, simDt, config);
+      stepEnemies(combatState.enemies, worldState, combatState, simDt, config);
+    }
+
+    const fadeDur = config.combat.death.fadeDurationMs / 1000;
+    if (p.deathTimer >= fadeDur) {
+      const cp = combatState.activeCheckpoint;
+      worldState.character.x = cp.x;
+      worldState.character.z = cp.z;
+      worldState.character.vx = 0;
+      worldState.character.vz = 0;
+      worldState.character.yaw = config.character.initialYaw;
+
+      p.hp = p.maxHp;
+      p.dead = false;
+      p.deathTimer = 0;
+      p.hitFlashTimer = 0;
+      p.kbVx = 0;
+      p.kbVz = 0;
+      p.respawnFadeInTimer = config.combat.death.respawnFadeInMs / 1000;
+
+      combatState.stamina.current = combatState.stamina.max;
+      combatState.stamina.regenDelayTimer = 0;
+
+      resetEnemiesOnPlayerRespawn(combatState.enemies, config);
+      events.push({ type: 'playerRespawned', x: cp.x, z: cp.z });
+    }
+
+    return {
+      simDt,
+      motionOptions: {
+        speedMultiplier: 0,
+        canTurn: false,
+        overrideVelocity: null,
+        overrideTargetYaw: null,
+        extraVelocity: { vx: p.kbVx, vz: p.kbVz },
+        activeDummies: combatState.dummies,
+        activeEnemies: combatState.enemies,
+      },
+      events,
+    };
+  }
+
+  // Hayattayken kontrol noktası kontrolü
+  checkCheckpoints(combatState, worldState, config, events);
 
   const act = combatState.action;
 
@@ -409,7 +614,7 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
     tryStartAction(req.type, combatState, worldState, inputMove, config, events);
   }
 
-  // Stamina yenilenmesi (harcama sonrası 700 ms bekleme + 35/sn dolum)
+  // Stamina yenilenmesi
   if (simDt > 0) {
     const stam = combatState.stamina;
     if (stam.regenDelayTimer > 0) {
@@ -419,12 +624,26 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
     }
   }
 
+  // Oyuncu geri itilme sönümlemesi
+  if (simDt > 0) {
+    if (Math.hypot(p.kbVx, p.kbVz) > 0.05) {
+      const damp = Math.exp(-config.combat.playerHealth.knockbackDecay * simDt);
+      p.kbVx *= damp;
+      p.kbVz *= damp;
+    } else {
+      p.kbVx = 0;
+      p.kbVz = 0;
+    }
+  }
+
   let motionOptions = {
     speedMultiplier: 1,
     canTurn: true,
     overrideVelocity: null,
     overrideTargetYaw: null,
+    extraVelocity: { vx: p.kbVx, vz: p.kbVz },
     activeDummies: combatState.dummies,
+    activeEnemies: combatState.enemies,
   };
 
   if (act.type === 'idle') {
@@ -455,7 +674,9 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
         vz: act.rollDirZ * speedNow,
       },
       overrideTargetYaw: null,
+      extraVelocity: { vx: p.kbVx, vz: p.kbVz },
       activeDummies: combatState.dummies,
+      activeEnemies: combatState.enemies,
     };
 
     if (act.phaseElapsed >= dur) {
@@ -512,7 +733,6 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
       act.phaseDuration = 0;
       act.aimTargetYaw = null;
 
-      // Toparlanmanın son kısmında tamponlanan sonraki kombo/eylemi beklemesiz başlat
       if (combatState.bufferedAction && combatState.bufferedAction.remainingSec > 0) {
         const req = combatState.bufferedAction;
         combatState.bufferedAction = null;
@@ -521,14 +741,15 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
       }
     }
 
-    // Hâlâ saldırı evresindeysek hız %20'ye düşer; yalnızca hazırlık evresinde dönebilir
     if (act.type === 'light' || act.type === 'heavy') {
       motionOptions = {
         speedMultiplier: config.combat.attackMoveSpeedMultiplier,
         canTurn: act.phase === 'windup',
         overrideVelocity: null,
         overrideTargetYaw: act.phase === 'windup' ? act.aimTargetYaw : null,
+        extraVelocity: { vx: p.kbVx, vz: p.kbVz },
         activeDummies: combatState.dummies,
+        activeEnemies: combatState.enemies,
       };
     }
   }
@@ -544,12 +765,20 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
     }
   }
 
-  // Kuklaları güncelle
+  // Kuklaları ve düşmanları güncelle
   if (simDt > 0) {
     updateDummies(combatState.dummies, worldState, simDt, config);
+    const enemyEvents = stepEnemies(combatState.enemies, worldState, combatState, simDt, config);
+    for (let i = 0; i < enemyEvents.length; i++) {
+      const ev = enemyEvents[i];
+      if (ev.type === 'enemyHitPlayer') {
+        applyDamageToPlayer(combatState, ev, config, events);
+      } else {
+        events.push(ev);
+      }
+    }
   }
 
-  // Tüketilmemiş girdi tamponu süresini azalt
   if (!consumedBufferThisStep && combatState.bufferedAction && simDt > 0) {
     combatState.bufferedAction.remainingSec -= simDt;
     if (combatState.bufferedAction.remainingSec <= 0) {

@@ -78,6 +78,13 @@ export function createCameraController(config, aspect) {
     );
   }
 
+  function snapTo(x, z) {
+    followX = x;
+    followZ = z;
+    shakeRemaining = 0;
+    applyTransform(0, 0, 0);
+  }
+
   function resize(width, height) {
     camera.aspect = Math.max(1, width) / Math.max(1, height);
     camera.updateProjectionMatrix();
@@ -133,6 +140,7 @@ export function createCameraController(config, aspect) {
   return {
     camera,
     addShake,
+    snapTo,
     toggleAngle,
     adjustZoom,
     resize,

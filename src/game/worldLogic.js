@@ -144,27 +144,37 @@ export function resolveCircleAabbCollisions(entity, colliders) {
   }
 }
 
+export function resolveCircleSeparationPair(a, b, weightA = 0.5, weightB = 0.5) {
+  const minDist = a.radius + b.radius;
+  const dx = a.x - b.x;
+  const dz = a.z - b.z;
+  const distSq = dx * dx + dz * dz;
+  if (distSq >= minDist * minDist) return false;
+
+  let nx = 0;
+  let nz = 1;
+  let push = minDist;
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    nx = dx / dist;
+    nz = dz / dist;
+    push = minDist - dist;
+  }
+
+  a.x += nx * push * weightA;
+  a.z += nz * push * weightA;
+  b.x -= nx * push * weightB;
+  b.z -= nz * push * weightB;
+  return true;
+}
+
 export function resolveCircleCircleCollisions(entity, circleTargets) {
   if (!circleTargets || circleTargets.length === 0) return;
 
   for (let i = 0; i < circleTargets.length; i++) {
     const other = circleTargets[i];
     if (other.alive === false) continue;
-
-    const minDist = entity.radius + other.radius;
-    const dx = entity.x - other.x;
-    const dz = entity.z - other.z;
-    const distSq = dx * dx + dz * dz;
-    if (distSq >= minDist * minDist) continue;
-
-    if (distSq > 1e-8) {
-      const dist = Math.sqrt(distSq);
-      const push = minDist - dist;
-      entity.x += (dx / dist) * push;
-      entity.z += (dz / dist) * push;
-    } else {
-      entity.z += minDist;
-    }
+    resolveCircleSeparationPair(entity, other, 1, 0);
   }
 }
 
@@ -176,7 +186,9 @@ export function stepWorld(worldState, inputMove, dt, config, motionOptions = nul
   const canTurn = motionOptions?.canTurn ?? true;
   const overrideVelocity = motionOptions?.overrideVelocity ?? null;
   const overrideTargetYaw = motionOptions?.overrideTargetYaw ?? null;
+  const extraVelocity = motionOptions?.extraVelocity ?? null;
   const activeDummies = motionOptions?.activeDummies ?? null;
+  const activeEnemies = motionOptions?.activeEnemies ?? null;
 
   let mx = inputMove.x || 0;
   let my = inputMove.y || 0;
@@ -194,14 +206,17 @@ export function stepWorld(worldState, inputMove, dt, config, motionOptions = nul
     char.vz = overrideVelocity.vz;
     char.moveMagnitude = Math.hypot(char.vx, char.vz) > 1e-4 ? 1 : 0;
   } else {
-    char.moveMagnitude = moveMag;
+    char.moveMagnitude = speedMultiplier > 0 ? moveMag : 0;
     // Ekran yukarı (my > 0) => dünya -Z yönü (kameranın baktığı yön).
     const speed = config.character.moveSpeed * speedMultiplier;
     char.vx = mx * speed;
     char.vz = -my * speed;
   }
 
-  const velMag = Math.hypot(char.vx, char.vz);
+  const totalVx = char.vx + (extraVelocity?.vx || 0);
+  const totalVz = char.vz + (extraVelocity?.vz || 0);
+  const velMag = Math.hypot(totalVx, totalVz);
+
   if (velMag > 1e-4) {
     const stepDistance = velMag * dt;
     const maxStep = Math.max(char.radius * 0.45, 0.5);
@@ -209,16 +224,18 @@ export function stepWorld(worldState, inputMove, dt, config, motionOptions = nul
     const subDt = dt / substeps;
 
     for (let s = 0; s < substeps; s++) {
-      char.x += char.vx * subDt;
-      char.z += char.vz * subDt;
+      char.x += totalVx * subDt;
+      char.z += totalVz * subDt;
 
       resolveCircleAabbCollisions(char, worldState.colliders);
       resolveCircleCircleCollisions(char, activeDummies);
+      resolveCircleCircleCollisions(char, activeEnemies);
       clampEntityToBounds(char, worldState);
     }
   } else {
     resolveCircleAabbCollisions(char, worldState.colliders);
     resolveCircleCircleCollisions(char, activeDummies);
+    resolveCircleCircleCollisions(char, activeEnemies);
     clampEntityToBounds(char, worldState);
   }
 

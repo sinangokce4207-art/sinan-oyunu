@@ -56,10 +56,12 @@ body {
   z-index: 20;
 }
 
-.hud-chips-row {
+.hud-chips-row,
+.hud-bars-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .hud-chip {
@@ -67,8 +69,8 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 40px;
-  padding: 0 12px;
+  min-height: 38px;
+  padding: 0 11px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -95,6 +97,15 @@ body {
 .hud-chip:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.hud-chip-debug.is-active {
+  border-color: rgba(242, 201, 76, 0.72);
+  background: rgba(45, 39, 22, 0.84);
+}
+
+.hud-chip-debug.is-active .hud-chip-label {
+  color: #f2c94c;
 }
 
 .hud-chip-icon {
@@ -136,13 +147,9 @@ body {
   opacity: 0.65;
 }
 
-.hud-chip.is-off .hud-chip-label {
-  color: var(--text-muted);
-}
-
-/* Stamina bar */
-.stamina-wrap {
-  width: 196px;
+/* Can ve Stamina barları */
+.resource-wrap {
+  width: 156px;
   padding: 6px 9px 7px;
   border-radius: 10px;
   border: 1px solid var(--border);
@@ -152,33 +159,34 @@ body {
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.stamina-wrap.is-low-flash {
-  border-color: rgba(224, 92, 82, 0.85);
-  box-shadow: 0 0 12px rgba(224, 92, 82, 0.32);
+.stamina-wrap.is-low-flash,
+.hp-wrap.is-hurt-flash {
+  border-color: rgba(224, 92, 82, 0.9);
+  box-shadow: 0 0 12px rgba(224, 92, 82, 0.36);
 }
 
-.stamina-header {
+.resource-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 5px;
 }
 
-.stamina-label {
+.resource-label {
   color: var(--text-muted);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
 }
 
-.stamina-value {
+.resource-value {
   color: var(--text-main);
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.stamina-track {
+.resource-track {
   position: relative;
   width: 100%;
   height: 8px;
@@ -188,16 +196,20 @@ body {
   border: 1px solid rgba(232, 226, 213, 0.08);
 }
 
-.stamina-trail,
-.stamina-fill {
+.resource-trail,
+.resource-fill {
   position: absolute;
   inset: 0;
   transform-origin: left center;
   will-change: transform;
 }
 
-.stamina-trail {
-  background: rgba(232, 226, 213, 0.42);
+.resource-trail {
+  background: rgba(232, 226, 213, 0.45);
+}
+
+.hp-fill {
+  background: linear-gradient(90deg, #9e2d2d 0%, #dc4f44 100%);
 }
 
 .stamina-fill {
@@ -252,7 +264,7 @@ body {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
 }
 
-/* Kukla can barları ve uçan hasar sayıları */
+/* Kukla ve düşman can barları, debug durum etiketleri ve uçan hasar sayıları */
 .world-overlay {
   position: fixed;
   inset: 0;
@@ -261,11 +273,11 @@ body {
   z-index: 12;
 }
 
-.dummy-hp-bar {
+.dummy-hp-bar,
+.enemy-hp-bar {
   position: fixed;
   top: 0;
   left: 0;
-  width: 66px;
   height: 8px;
   padding: 1px;
   border-radius: 4px;
@@ -273,6 +285,15 @@ body {
   border: 1px solid rgba(232, 226, 213, 0.24);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
   will-change: transform;
+}
+
+.dummy-hp-bar {
+  width: 66px;
+}
+
+.enemy-hp-bar {
+  width: 52px;
+  height: 6px;
 }
 
 .dummy-hp-lag,
@@ -295,6 +316,21 @@ body {
   background: linear-gradient(90deg, #b63636 0%, #df5b48 100%);
 }
 
+.enemy-debug-label {
+  position: fixed;
+  top: 0;
+  left: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(12, 15, 20, 0.86);
+  border: 1px solid rgba(242, 201, 76, 0.55);
+  color: #f2c94c;
+  font: 700 10px/1.2 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  will-change: transform;
+}
+
 .damage-float {
   position: fixed;
   top: 0;
@@ -313,6 +349,25 @@ body {
   color: #ffb85c;
   font-size: 25px;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 10px rgba(240, 120, 70, 0.45);
+}
+
+/* Hasar ve ölüm ekran efektleri */
+.damage-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+  opacity: 0;
+  background: radial-gradient(circle at center, rgba(180, 20, 20, 0) 48%, rgba(190, 26, 26, 0.62) 100%);
+}
+
+.death-fade {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 30;
+  opacity: 0;
+  background: #050608;
 }
 
 /* Sağ alt dokunmatik dövüş butonları */

@@ -22,6 +22,7 @@ function bootstrap() {
 
   let viewWidth = Math.max(1, window.innerWidth);
   let viewHeight = Math.max(1, window.innerHeight);
+  let debugMode = Boolean(CONFIG.debug.enabledByDefault);
 
   const cameraController = createCameraController(CONFIG, viewWidth / viewHeight);
   const sceneRenderer = createSceneRenderer(canvas, CONFIG, worldState, combatState);
@@ -32,6 +33,12 @@ function bootstrap() {
     const nextAngle = cameraController.toggleAngle();
     hud?.setCameraAngle(nextAngle);
     return nextAngle;
+  }
+
+  function handleToggleDebug() {
+    debugMode = !debugMode;
+    hud?.setDebugMode(debugMode);
+    return debugMode;
   }
 
   function handleUserGesture() {
@@ -46,7 +53,9 @@ function bootstrap() {
   hud = createHud({
     config: CONFIG,
     initialAngleDeg: cameraController.getState().targetAngleDeg,
+    initialDebugMode: debugMode,
     onToggleCameraAngle: handleToggleCameraAngle,
+    onToggleDebug: handleToggleDebug,
     onCombatAction: handleCombatAction,
     onUserGesture: handleUserGesture,
   });
@@ -55,6 +64,7 @@ function bootstrap() {
     canvas,
     config: CONFIG,
     onToggleCameraAngle: handleToggleCameraAngle,
+    onToggleDebug: handleToggleDebug,
     onZoomDelta: (delta) => cameraController.adjustZoom(delta),
     onCombatAction: handleCombatAction,
     onUserGesture: handleUserGesture,
@@ -85,6 +95,7 @@ function bootstrap() {
       const cam = cameraController.getState();
       const fpsInfo = hud.getFpsState();
       return {
+        debugMode,
         character: {
           x: worldState.character.x,
           z: worldState.character.z,
@@ -92,6 +103,12 @@ function bootstrap() {
           radius: worldState.character.radius,
           height: worldState.character.height,
           speed: worldState.character.speed,
+        },
+        player: {
+          hp: combatState.player.hp,
+          maxHp: combatState.player.maxHp,
+          dead: combatState.player.dead,
+          activeCheckpoint: combatState.activeCheckpoint,
         },
         camera: cam,
         world: {
@@ -115,6 +132,16 @@ function bootstrap() {
           alive: d.alive,
           respawnTimer: d.respawnTimer,
         })),
+        enemies: combatState.enemies.map((e) => ({
+          id: e.id,
+          typeId: e.typeId,
+          x: e.x,
+          z: e.z,
+          hp: e.hp,
+          alive: e.alive,
+          state: e.state,
+          hasTakenDamage: e.hasTakenDamage,
+        })),
         fps: fpsInfo,
       };
     },
@@ -129,6 +156,24 @@ function bootstrap() {
   function frame(nowMs) {
     const rawDt = Math.min(Math.max((nowMs - lastTimeMs) / 1000, 0), 0.05);
     lastTimeMs = nowMs;
+
+    // Sol fare tuşu basılı tutulduğu sürece hafif saldırıya devam et
+    if (
+      input.isLightAttackHeld() &&
+      !combatState.player.dead &&
+      combatState.action.type !== 'roll' &&
+      !combatState.bufferedAction &&
+      combatState.stamina.current >= CONFIG.combat.light.staminaCost
+    ) {
+      if (combatState.action.type === 'idle') {
+        queueCombatAction(combatState, 'light', CONFIG);
+      } else if (combatState.action.type === 'light' && combatState.action.phase === 'recovery') {
+        const remainingRec = CONFIG.combat.light.recoveryMs / 1000 - combatState.action.phaseElapsed;
+        if (remainingRec <= CONFIG.combat.inputBufferMs / 1000) {
+          queueCombatAction(combatState, 'light', CONFIG);
+        }
+      }
+    }
 
     const moveVector = input.getMoveVector();
     const { simDt, motionOptions, events } = stepCombat(
@@ -155,22 +200,35 @@ function bootstrap() {
           ev.dirZ
         );
         hud.spawnDamageNumber(ev.x, ev.y + 2.4, ev.z, ev.damage, ev.isHeavy);
-      } else if (ev.type === 'dummyDefeated') {
+      } else if (ev.type === 'dummyDefeated' || ev.type === 'enemyDefeated') {
         soundEngine.playDummyDefeat();
       } else if (ev.type === 'roll') {
         soundEngine.playRoll();
       } else if (ev.type === 'staminaEmpty') {
         soundEngine.playStaminaEmpty();
+      } else if (ev.type === 'enemySwing') {
+        soundEngine.playEnemySwing();
+      } else if (ev.type === 'playerHit') {
+        soundEngine.playPlayerHurt();
+        const ph = CONFIG.combat.playerHealth;
+        cameraController.addShake(ph.hitShakeIntensity, ph.hitShakeDurationMs, ev.dirX, ev.dirZ);
+      } else if (ev.type === 'playerDied') {
+        soundEngine.playPlayerDeath();
+      } else if (ev.type === 'playerRespawned') {
+        cameraController.snapTo(ev.x, ev.z);
+      } else if (ev.type === 'checkpointActivated') {
+        soundEngine.playCheckpoint();
       }
     }
 
     cameraController.update(worldState.character.x, worldState.character.z, simDt, rawDt);
-    sceneRenderer.render(cameraController.camera, worldState.character, combatState);
+    sceneRenderer.render(cameraController.camera, worldState.character, combatState, debugMode, simDt, rawDt);
 
     hud.updateFps(nowMs);
     hud.updateJoystick(input.getJoystickVisualState());
+    hud.updatePlayerHealth(combatState.player, CONFIG, rawDt);
     hud.updateStamina(combatState.stamina, combatState, CONFIG, rawDt);
-    hud.updateWorldOverlay(combatState.dummies, projectToView, viewWidth, viewHeight, rawDt);
+    hud.updateWorldOverlay(combatState.dummies, combatState.enemies, debugMode, projectToView, viewWidth, viewHeight, rawDt);
 
     requestAnimationFrame(frame);
   }

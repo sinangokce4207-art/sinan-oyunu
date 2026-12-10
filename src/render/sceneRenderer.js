@@ -1,17 +1,25 @@
 import * as THREE from '../../vendor/three/three.module.js';
 import { createCharacterVisual } from './characterVisual.js';
+import { createCheckpointVisuals } from './checkpointVisual.js';
 import { createDummyVisuals } from './dummyVisual.js';
+import { createEnemyVisuals } from './enemyVisual.js';
 
 // Sahne kurulumu: tek bir düzlem üzerinde shader tabanlı anti-aliased 100/1000 ızgarası,
-// mesafe referans kutuları (500, 2000, 5000), test engelleri, 3 test kuklası, takipçi gölge ışığı ve karakter.
+// mesafe referans kutuları (500, 2000, 5000), test engelleri, kontrol noktaları, kuklalar, düşmanlar ve karakter.
 
 const _projVec = new THREE.Vector3();
 
 export function projectWorldToScreen(x, y, z, camera, viewWidth, viewHeight, out = { x: 0, y: 0, visible: false }) {
   _projVec.set(x, y, z).project(camera);
-  out.visible = _projVec.z >= -1 && _projVec.z <= 1;
   out.x = (_projVec.x * 0.5 + 0.5) * viewWidth;
   out.y = (-_projVec.y * 0.5 + 0.5) * viewHeight;
+  out.visible =
+    _projVec.z >= -1 &&
+    _projVec.z <= 1 &&
+    out.x >= -60 &&
+    out.x <= viewWidth + 60 &&
+    out.y >= -60 &&
+    out.y <= viewHeight + 60;
   return out;
 }
 
@@ -92,7 +100,6 @@ function createGroundMesh(config) {
         float majorFade = smoothstep(0.65, 0.15, majorDeriv);
         majorLine *= majorFade;
 
-        // Hafif satranç / blok derinliği: 1000x1000 kareler arası çok hafif ton farkı
         vec2 majorCell = floor(xz / uMajorStep);
         float checker = mod(majorCell.x + majorCell.y, 2.0);
         vec3 baseCol = uGroundColor * mix(0.95, 1.05, checker);
@@ -100,12 +107,10 @@ function createGroundMesh(config) {
         vec3 col = mix(baseCol, uMinorColor, minorLine * 0.85);
         col = mix(col, uMajorColor, majorLine * 0.92);
 
-        // Dünya merkezi (0, 0) için zarif küçük halka
         float originDist = length(xz);
         float originRing = 1.0 - smoothstep(0.0, 1.6, abs(originDist - 18.0));
         col = mix(col, uMajorColor * 1.25, originRing * 0.65);
 
-        // Dünya dış sınır çizgisi (karakterin geçemediği görünmez duvarın görsel sınırı)
         float distToEdge = min(uHalfSize.x - abs(xz.x), uHalfSize.y - abs(xz.y));
         float borderBand = 1.0 - smoothstep(0.0, uBoundaryWidth, distToEdge);
         col = mix(col, uBoundaryColor, borderBand * 0.82);
@@ -215,6 +220,13 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
   );
   scene.add(colliderGroup);
 
+  // Kontrol noktaları
+  const checkpointVisuals = combatState ? createCheckpointVisuals(config, combatState.checkpoints) : null;
+  if (checkpointVisuals) {
+    scene.add(checkpointVisuals.group);
+    checkpointVisuals.sync(combatState.checkpoints, combatState.activeCheckpoint.id, 0);
+  }
+
   // Test kuklaları
   const dummyVisuals = combatState ? createDummyVisuals(config, combatState.dummies) : null;
   if (dummyVisuals) {
@@ -222,10 +234,17 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
     dummyVisuals.sync(combatState.dummies);
   }
 
+  // Düşmanlar (İskeletler)
+  const enemyVisuals = combatState ? createEnemyVisuals(config, combatState.enemies) : null;
+  if (enemyVisuals) {
+    scene.add(enemyVisuals.group);
+    enemyVisuals.sync(combatState.enemies, false);
+  }
+
   // Karakter görseli
   const characterVisual = createCharacterVisual(config);
   scene.add(characterVisual.group);
-  characterVisual.sync(worldState.character, combatState);
+  characterVisual.sync(worldState.character, combatState, 0);
 
   const texelWorldSize = (frustumHalf * 2) / config.renderer.shadowMapSize;
 
@@ -234,10 +253,16 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
     renderer.setSize(width, height, false);
   }
 
-  function render(camera, characterState, currentCombatState = combatState) {
-    characterVisual.sync(characterState, currentCombatState);
+  function render(camera, characterState, currentCombatState = combatState, debugMode = false, simDt = 0.016, rawDt = 0.016) {
+    characterVisual.sync(characterState, currentCombatState, simDt);
     if (dummyVisuals && currentCombatState) {
       dummyVisuals.sync(currentCombatState.dummies);
+    }
+    if (enemyVisuals && currentCombatState) {
+      enemyVisuals.sync(currentCombatState.enemies, debugMode);
+    }
+    if (checkpointVisuals && currentCombatState) {
+      checkpointVisuals.sync(currentCombatState.checkpoints, currentCombatState.activeCheckpoint.id, rawDt);
     }
 
     // Gölge titremesini önlemek için gölge hedefini texel adımlarına yuvarla
@@ -251,7 +276,9 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
 
   function dispose() {
     characterVisual.dispose();
+    checkpointVisuals?.dispose();
     dummyVisuals?.dispose();
+    enemyVisuals?.dispose();
     groundMesh.geometry.dispose();
     groundMesh.material.dispose();
     for (const item of colliderDisposables) {
