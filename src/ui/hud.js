@@ -1,3 +1,4 @@
+import { BOSS_STATE_LABELS } from '../game/bossLogic.js';
 import { ENEMY_STATE_LABELS } from '../game/enemyLogic.js';
 
 // Arayüz katmanı:
@@ -58,6 +59,7 @@ export function createHud({
 
   const bossHpPanel = document.getElementById('boss-hp-panel');
   const bossNameEl = document.getElementById('boss-name-label');
+  const bossGuardsBadgeEl = document.getElementById('boss-guards-badge');
   const bossHpValueEl = document.getElementById('boss-hp-value');
   const bossHpFillEl = document.getElementById('boss-hp-fill');
   const bossHpTrailEl = document.getElementById('boss-hp-trail');
@@ -469,8 +471,22 @@ export function createHud({
     }
 
     if (bossNameEl) {
-      const upperName = boss.name.toLocaleUpperCase('tr-TR');
-      if (bossNameEl.textContent !== upperName) bossNameEl.textContent = upperName;
+      const displayName = boss.name || 'Havari Lordu';
+      if (bossNameEl.textContent !== displayName) bossNameEl.textContent = displayName;
+    }
+    if (bossGuardsBadgeEl) {
+      const aliveG = boss.aliveGuardsCount ?? 0;
+      const totalG = boss.totalGuardsCount ?? 0;
+      if (totalG > 0) {
+        bossGuardsBadgeEl.style.display = 'inline-block';
+        const badgeText = aliveG > 0 ? `Asker: ${aliveG}/${totalG}` : 'Koruma Kalktı';
+        if (bossGuardsBadgeEl.textContent !== badgeText) {
+          bossGuardsBadgeEl.textContent = badgeText;
+        }
+        bossGuardsBadgeEl.classList.toggle('is-open', aliveG === 0);
+      } else {
+        bossGuardsBadgeEl.style.display = 'none';
+      }
     }
     if (bossHpFillEl) bossHpFillEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
     if (bossHpTrailEl) bossHpTrailEl.style.transform = `scaleX(${bossTrailRatio.toFixed(4)})`;
@@ -585,7 +601,7 @@ export function createHud({
       }
     }
 
-    // Boss (Havari) odak kontrolü & F1 debug etiketi
+    // Boss (Havari Lordu) odak kontrolü & F1 debug etiketi
     const boss = bossState?.boss || null;
     if (boss && boss.alive && lockedEnemyId && boss.id === lockedEnemyId) {
       lockedEnemy = boss;
@@ -593,8 +609,11 @@ export function createHud({
     if (boss && debugMode && (boss.alive || boss.state === 'dying')) {
       projectFn(boss.x, (boss.y || 0) + boss.height + 4.2, boss.z, _projOut);
       if (_projOut.visible) {
-        const stateTag = boss.state === 'engaged' ? 'Arenada (Test)' : (boss.state === 'dying' ? 'Yeniliyor' : 'Bekliyor');
-        const bText = `${boss.name} [Boss] · ${stateTag} (${Math.ceil(boss.hp)}/${boss.maxHp})`;
+        const stateLabel = BOSS_STATE_LABELS[boss.state] || boss.state;
+        const atkLabel = boss.currentAttackName || '-';
+        const aliveG = boss.aliveGuardsCount ?? 0;
+        const totalG = boss.totalGuardsCount ?? 0;
+        const bText = `${boss.name} · ${stateLabel} · Saldırı: ${atkLabel} · Asker: ${aliveG}/${totalG} (${Math.ceil(boss.hp)}/${boss.maxHp})`;
         if (bossDebugLabel.textContent !== bText) bossDebugLabel.textContent = bText;
         bossDebugLabel.style.display = 'block';
         bossDebugLabel.style.transform = `translate3d(${_projOut.x.toFixed(1)}px, ${_projOut.y.toFixed(1)}px, 0) translate(-50%, -100%)`;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sinan-stage4b-v1';
+const CACHE_NAME = 'sinan-stage5a-v1';
 
 const PRECACHE_ASSETS = [
   './',
@@ -14,6 +14,7 @@ const PRECACHE_ASSETS = [
   './src/config.js',
   './src/main.js',
   './src/audio/soundEngine.js',
+  './src/game/bossData.js',
   './src/game/bossLogic.js',
   './src/game/combatLogic.js',
   './src/game/enemyLogic.js',

@@ -759,14 +759,14 @@ export const LEVEL_1_PART_A = Object.freeze({
   ]),
   boss: Object.freeze({
     id: 'havari-boss',
-    name: 'Havari',
+    name: 'Havari Lordu',
     x: 0,
     y: 24,
-    z: -3960,
-    maxHp: 300,
-    radius: 7.5,
-    height: 38,
-    defeatMessage: 'Havari yenildi (test)',
+    z: -4040, // 4 muhafız askerin arkasında başlar
+    maxHp: 120,
+    radius: 4.1,
+    height: 22,
+    defeatMessage: '1. Aşama bitti (test)',
     arena: Object.freeze({
       minX: -300,
       maxX: 300,
@@ -853,6 +853,12 @@ export const LEVEL_1_PART_A = Object.freeze({
     // Kale rampasında 2 asker
     Object.freeze({ id: 'castle-ramp-sol-1', type: 'soldier', x: -55, z: -3390 }),
     Object.freeze({ id: 'castle-ramp-sol-2', type: 'soldier', x:  55, z: -3490 }),
+
+    // --- AŞAMA 5A BOSS ARENASI MUHAFIZLARI (4 asker) ---
+    Object.freeze({ id: 'boss-guard-1', type: 'soldier', x: -110, z: -3850, isBossGuard: true }),
+    Object.freeze({ id: 'boss-guard-2', type: 'soldier', x:  110, z: -3850, isBossGuard: true }),
+    Object.freeze({ id: 'boss-guard-3', type: 'soldier', x: -145, z: -3965, isBossGuard: true }),
+    Object.freeze({ id: 'boss-guard-4', type: 'soldier', x:  145, z: -3965, isBossGuard: true }),
   ]),
 });
 

@@ -1,5 +1,6 @@
 import { ENEMY_TYPES } from './game/enemyTypes.js';
 import { LEVEL_1_PART_A } from './game/levelData.js';
+import { HAVARI_BOSS_DATA } from './game/bossData.js';
 
 // Tüm oyun, dünya, karakter, kamera, kontrol, dövüş, düşman ve hata ayıklama ayarları tek merkezdedir.
 // Harita ölçüleri, nesne yerleşimi ve düşman yerleri ./game/levelData.js içinden okunur.
@@ -241,14 +242,21 @@ export const CONFIG = Object.freeze({
     spawns: LEVEL_1_PART_A.enemies,
   }),
 
-  // Aşama 4B: Sis kapısı ve Boss (Havari) arenası ayarları
+  // Aşama 5A: Sis kapısı, boss çerçevesi ve Havari Lordu (1. Aşama) ayarları
   boss: Object.freeze({
+    data: HAVARI_BOSS_DATA,
     arenaCameraDistance: 245,        // Sis kapısından girince kameranın arenayı göstermek için uzaklaştığı mesafe
-    defeatMessage: 'Havari yenildi (test)',
-    deathFadeMs: 1200,
+    defeatMessage: '1. Aşama bitti (test)',
+    deathFadeMs: 1350,
+    finalBlowHitStopMs: 200,         // Boss ölüm ve son vuruşuna özel hit stop (ms)
+    deathSlowMoMs: 650,              // Son vuruş sonrası kısa yavaşlama süresi (ms)
+    deathSlowMoScale: 0.28,          // Yavaşlama zaman çarpanı
     flashDurationMs: 120,
-    bodyColor: 0x3b3544,
+    bodyColor: 0x353240,
     trimColor: 0xc99c4a,
+    pendantColor: 0xffe27a,          // Göğüsteki parlayan küçük küre (kolye)
+    telegraphColor: 0xff3b30,
+    warningEmissiveColor: 0xff2b22,
     fogGateColor: 0xbfe2ff,
   }),
 

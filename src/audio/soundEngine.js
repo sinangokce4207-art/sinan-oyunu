@@ -791,20 +791,84 @@ export function createSoundEngine(config) {
     };
   }
 
+  function playBossTelegraph(shape = 'cone') {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = shape === 'line' ? 0.34 : 0.28;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(shape === 'line' ? 210 : 185, now);
+    osc.frequency.exponentialRampToValueAtTime(shape === 'line' ? 420 : 340, now + dur);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(750, now);
+    filter.Q.setValueAtTime(2.6, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  function playBossStrike(shape = 'cone', comboHit = 1) {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = shape === 'line' ? 0.26 : 0.19;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    const baseFreq = shape === 'line' ? 240 : comboHit === 2 ? 215 : 190;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(64, now + dur);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(shape === 'line' ? 1450 : 1150, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
   function playBossDefeat() {
     if (!isReady()) return;
     const now = ctx.currentTime;
-    const notes = [293.66, 369.99, 440, 587.33];
+    const notes = [220, 293.66, 369.99, 440, 587.33];
     notes.forEach((freq, idx) => {
-      const start = now + idx * 0.11;
-      const dur = 0.65;
+      const start = now + idx * 0.12;
+      const dur = 0.78;
       const osc = ctx.createOscillator();
       osc.type = idx === notes.length - 1 ? 'triangle' : 'sine';
       osc.frequency.setValueAtTime(freq, start);
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.22, start + 0.03);
+      gain.gain.linearRampToValueAtTime(0.25, start + 0.03);
       gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
 
       osc.connect(gain);
@@ -840,6 +904,8 @@ export function createSoundEngine(config) {
     playAmbushRise,
     playGateOpen,
     playFogSeal,
+    playBossTelegraph,
+    playBossStrike,
     playBossDefeat,
   };
 }

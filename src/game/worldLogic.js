@@ -166,16 +166,24 @@ export function resolveCircleAabbCollisions(entity, colliders) {
   const rSq = r * r;
 
   for (let pass = 0; pass < 3; pass++) {
+    let collided = false;
     for (let i = 0; i < colliders.length; i++) {
       const box = colliders[i];
       if (box.enabled === false) continue;
-      const closestX = clamp(entity.x, box.minX, box.maxX);
-      const closestZ = clamp(entity.z, box.minZ, box.maxZ);
-      const dx = entity.x - closestX;
-      const dz = entity.z - closestZ;
+      const ex = entity.x;
+      const ez = entity.z;
+      if (ex + r <= box.minX || ex - r >= box.maxX || ez + r <= box.minZ || ez - r >= box.maxZ) {
+        continue;
+      }
+
+      const closestX = clamp(ex, box.minX, box.maxX);
+      const closestZ = clamp(ez, box.minZ, box.maxZ);
+      const dx = ex - closestX;
+      const dz = ez - closestZ;
       const distSq = dx * dx + dz * dz;
 
       if (distSq >= rSq) continue;
+      collided = true;
 
       if (distSq > 1e-8) {
         const dist = Math.sqrt(distSq);
@@ -184,10 +192,10 @@ export function resolveCircleAabbCollisions(entity, colliders) {
         entity.z += (dz / dist) * push;
       } else {
         // Merkez kutunun içinde kaldıysa en yakın kenardan dışarı it.
-        const toLeft = Math.abs(entity.x - box.minX);
-        const toRight = Math.abs(box.maxX - entity.x);
-        const toTop = Math.abs(entity.z - box.minZ);
-        const toBottom = Math.abs(box.maxZ - entity.z);
+        const toLeft = Math.abs(ex - box.minX);
+        const toRight = Math.abs(box.maxX - ex);
+        const toTop = Math.abs(ez - box.minZ);
+        const toBottom = Math.abs(box.maxZ - ez);
         const minPen = Math.min(toLeft, toRight, toTop, toBottom);
 
         if (minPen === toLeft) entity.x = box.minX - r;
@@ -196,6 +204,7 @@ export function resolveCircleAabbCollisions(entity, colliders) {
         else entity.z = box.maxZ + r;
       }
     }
+    if (!collided) break;
   }
 }
 

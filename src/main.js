@@ -308,10 +308,18 @@ function bootstrap() {
           ? {
               id: bs.boss.id,
               name: bs.boss.name,
+              phaseId: bs.boss.phaseId,
               hp: bs.boss.hp,
               maxHp: bs.boss.maxHp,
               alive: bs.boss.alive,
               state: bs.boss.state,
+              attackId: bs.boss.currentAttackId,
+              attackName: bs.boss.currentAttackName,
+              combatEngaged: bs.boss.combatEngaged,
+              aliveGuardsCount: bs.boss.aliveGuardsCount ?? 0,
+              totalGuardsCount: bs.boss.totalGuardsCount ?? 0,
+              telegraphActive: Boolean(bs.boss.telegraph?.active),
+              telegraphShape: bs.boss.telegraph?.shape || null,
               x: bs.boss.x,
               y: bs.boss.y,
               z: bs.boss.z,
@@ -319,6 +327,7 @@ function bootstrap() {
               fogVisible: bs.arena.fogVisible,
               defeated: bs.arena.defeated,
               cameraZoomActive: bs.arena.cameraZoomActive,
+              slowMoTimer: combatState.slowMoTimer,
             }
           : null,
         fps: fpsInfo,
@@ -447,9 +456,16 @@ function bootstrap() {
         });
       } else if (ev.type === 'bossArenaEntered') {
         soundEngine.playFogSeal();
-        hud.showToast(ev.name || 'Havari', 'boss-victory', 1.8);
+        hud.showToast(ev.name || 'Havari Lordu', 'boss-victory', 1.9);
+      } else if (ev.type === 'bossTelegraph') {
+        soundEngine.playBossTelegraph(ev.shape);
+      } else if (ev.type === 'bossAttackStart') {
+        soundEngine.playBossStrike(ev.shape, ev.comboHitIndex);
+      } else if (ev.type === 'bossGuardedBySoldiers') {
+        hud.showToast('Önce askerleri alt et!', 'interact', 1.6);
       } else if (ev.type === 'bossDefeated') {
         soundEngine.playBossDefeat();
+        cameraController.addShake(6.2, 260, 0, 1);
         sceneRenderer.vfx.spawnDefeatBurst({
           x: ev.x,
           y: ev.y || 34,
@@ -470,7 +486,7 @@ function bootstrap() {
         soundEngine.playStaminaEmpty();
       } else if (ev.type === 'enemySwing') {
         soundEngine.playEnemySwing();
-      } else if (ev.type === 'enemyEvaded') {
+      } else if (ev.type === 'enemyEvaded' || ev.type === 'bossEvaded') {
         soundEngine.playEvade();
         sceneRenderer.vfx.spawnEvadeRing({
           x: worldState.character.x,

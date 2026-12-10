@@ -133,6 +133,9 @@ export function createCombatState(config) {
     comboWindowTimer: 0,
     bufferedAction: null,    // { type, remainingSec }
     hitStopTimer: 0,
+    slowMoTimer: 0,
+    slowMoScale: 1,
+    lastGuardWarnAt: -10,
     trail: {
       active: false,
       isHeavy: false,
@@ -176,9 +179,19 @@ export function getLockedEnemy(combatState) {
   return null;
 }
 
-export function findBestLockTarget(char, enemies, config, excludeId = null, customMaxRange = null, boss = null) {
+export function findBestLockTarget(
+  char,
+  enemies,
+  config,
+  excludeId = null,
+  customMaxRange = null,
+  boss = null,
+  arena = null
+) {
   const lockCfg = config.combat.lockOn;
-  const maxRange = customMaxRange ?? lockCfg.maxRange;
+  const arenaLocked = Boolean(arena?.locked);
+  const baseRange = customMaxRange ?? lockCfg.maxRange;
+  const maxRange = arenaLocked ? Math.max(baseRange, 520) : baseRange;
   const fx = Math.sin(char.yaw);
   const fz = Math.cos(char.yaw);
 
@@ -187,6 +200,9 @@ export function findBestLockTarget(char, enemies, config, excludeId = null, cust
 
   const evaluateCandidate = (e) => {
     if (!e || !e.alive || e.sleeping || e.state === 'dormant' || e.state === 'emerging' || e.id === excludeId) return;
+    if (arenaLocked && !e.isBoss && (e.z > arena.gateZ || e.x < arena.minX || e.x > arena.maxX || e.z < arena.minZ)) {
+      return;
+    }
 
     const dx = e.x - char.x;
     const dz = e.z - char.z;
@@ -207,6 +223,13 @@ export function findBestLockTarget(char, enemies, config, excludeId = null, cust
       e.state === 'windup' ||
       e.state === 'attack' ||
       e.state === 'comboGap' ||
+      e.state === 'reposition' ||
+      e.state === 'approach' ||
+      e.state === 'chooseAttack' ||
+      e.state === 'active' ||
+      e.state === 'hitGap' ||
+      e.state === 'recovery' ||
+      e.state === 'strafe' ||
       e.state === 'engaged';
 
     const score =
@@ -248,7 +271,8 @@ export function toggleLockOn(combatState, worldState, config) {
     config,
     null,
     null,
-    combatState.bossState?.boss || null
+    combatState.bossState?.boss || null,
+    combatState.bossState?.arena || null
   );
   if (best) {
     combatState.lockOn.targetId = best.id;
@@ -270,7 +294,9 @@ export function switchLockTarget(combatState, worldState, config) {
   }
 
   const char = worldState.character;
-  const maxRange = config.combat.lockOn.breakRange;
+  const arena = combatState.bossState?.arena || null;
+  const arenaLocked = Boolean(arena?.locked);
+  const maxRange = arenaLocked ? Math.max(config.combat.lockOn.breakRange, 620) : config.combat.lockOn.breakRange;
   const currAngle = Math.atan2(current.x - char.x, -(current.z - char.z));
 
   let bestNext = null;
@@ -279,6 +305,9 @@ export function switchLockTarget(combatState, worldState, config) {
 
   const evaluateNext = (e) => {
     if (!e || !e.alive || e.sleeping || e.state === 'dormant' || e.state === 'emerging' || e.id === current.id) return;
+    if (arenaLocked && !e.isBoss && (e.z > arena.gateZ || e.x < arena.minX || e.x > arena.maxX || e.z < arena.minZ)) {
+      return;
+    }
 
     const dx = e.x - char.x;
     const dz = e.z - char.z;
@@ -700,8 +729,17 @@ function evaluateArcHits(combatState, worldState, config, events) {
         dirX: hitVec.kx,
         dirZ: hitVec.kz,
         config,
+        enemies: combatState.enemies,
       });
-      combatState.hitStopTimer = Math.max(combatState.hitStopTimer, hitStopSec);
+
+      if (dmgRes.defeated) {
+        const finalHitStopSec = (config.boss?.finalBlowHitStopMs ?? 200) / 1000;
+        combatState.hitStopTimer = Math.max(combatState.hitStopTimer, finalHitStopSec);
+        combatState.slowMoTimer = (config.boss?.deathSlowMoMs ?? 650) / 1000;
+        combatState.slowMoScale = config.boss?.deathSlowMoScale ?? 0.28;
+      } else {
+        combatState.hitStopTimer = Math.max(combatState.hitStopTimer, hitStopSec);
+      }
 
       const baseY = boss.y || 0;
       events.push({
@@ -723,12 +761,21 @@ function evaluateArcHits(combatState, worldState, config, events) {
         backstab: false,
       });
 
+      if (dmgRes.guardedAtOne && dmgRes.actualDamage === 0 && (combatState.lastGuardWarnAt || 0) <= 0) {
+        combatState.lastGuardWarnAt = 1.8;
+        events.push({
+          type: 'bossGuardedBySoldiers',
+          bossId: boss.id,
+          aliveGuards: dmgRes.aliveGuards,
+        });
+      }
+
       if (dmgRes.defeated) {
         events.push({
           type: 'bossDefeated',
           bossId: boss.id,
           name: boss.name,
-          message: boss.defeatMessage || config.boss?.defeatMessage || 'Havari yenildi (test)',
+          message: boss.defeatMessage || config.boss?.defeatMessage || '1. Aşama bitti (test)',
           x: boss.x,
           y: baseY + boss.height * 0.45,
           z: boss.z,
@@ -860,6 +907,9 @@ function refreshLockOnTarget(combatState, worldState, config, events) {
 
   const char = worldState.character;
   const lockCfg = config.combat.lockOn;
+  const arena = combatState.bossState?.arena || null;
+  const arenaLocked = Boolean(arena?.locked);
+  const breakRange = arenaLocked ? Math.max(lockCfg.breakRange, 620) : lockCfg.breakRange;
 
   if (!target) {
     combatState.lockOn.targetId = null;
@@ -874,8 +924,9 @@ function refreshLockOnTarget(combatState, worldState, config, events) {
         enemies,
         config,
         target.id,
-        lockCfg.autoSwitchRange,
-        boss
+        arenaLocked ? Math.max(lockCfg.autoSwitchRange, 520) : lockCfg.autoSwitchRange,
+        boss,
+        arena
       );
       if (replacement) {
         combatState.lockOn.targetId = replacement.id;
@@ -889,7 +940,7 @@ function refreshLockOnTarget(combatState, worldState, config, events) {
   }
 
   const dist = Math.hypot(target.x - char.x, target.z - char.z);
-  if (target.sleeping || dist > lockCfg.breakRange) {
+  if (target.sleeping || dist > breakRange) {
     combatState.lockOn.targetId = null;
     events.push({ type: 'lockCleared' });
   }
@@ -904,6 +955,7 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
   p.hitFlashTimer = Math.max(0, p.hitFlashTimer - rawDt);
   p.respawnFadeInTimer = Math.max(0, p.respawnFadeInTimer - rawDt);
   combatState.stamina.lowFlashTimer = Math.max(0, combatState.stamina.lowFlashTimer - rawDt);
+  combatState.lastGuardWarnAt = Math.max(0, (combatState.lastGuardWarnAt || 0) - rawDt);
 
   // Etkileşim nesneleri (sandık açılma animasyonu ve yakındaki etkileşim kontrolü)
   for (let i = 0; i < combatState.interactables.length; i++) {
@@ -916,11 +968,17 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
     ? null
     : (findNearestInteractable(worldState.character, combatState.interactables)?.id ?? null);
 
-  // Vuruş duraksaması (hit stop)
+  // Vuruş duraksaması (hit stop) ve boss son vuruş yavaşlaması
   let simDt = rawDt;
   if (combatState.hitStopTimer > 0) {
     combatState.hitStopTimer = Math.max(0, combatState.hitStopTimer - rawDt);
     simDt = rawDt * config.combat.hitStop.timeScale;
+  } else if (combatState.slowMoTimer > 0) {
+    combatState.slowMoTimer = Math.max(0, combatState.slowMoTimer - rawDt);
+    simDt = rawDt * (combatState.slowMoScale || 1);
+    if (combatState.slowMoTimer <= 0) {
+      combatState.slowMoScale = 1;
+    }
   }
 
   // Oyuncu ölü ise yere yıkılma + 1 sn kararma + kontrol noktasında yeniden doğma
@@ -934,7 +992,7 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
       p.kbVz *= damp;
       updateDummies(combatState.dummies, worldState, simDt, config);
       stepEnemies(combatState.enemies, worldState, combatState, simDt, config);
-      stepBoss(combatState.bossState, worldState, combatState, simDt);
+      stepBoss(combatState.bossState, worldState, combatState, simDt, config);
     }
 
     const fadeDur = config.combat.death.fadeDurationMs / 1000;
@@ -959,9 +1017,12 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
       combatState.stamina.current = combatState.stamina.max;
       combatState.stamina.regenDelayTimer = 0;
       combatState.lockOn.targetId = null;
+      combatState.slowMoTimer = 0;
+      combatState.slowMoScale = 1;
+      combatState.lastGuardWarnAt = 0;
 
-      resetEnemiesOnPlayerRespawn(combatState.enemies, config);
-      resetBossOnPlayerRespawn(combatState.bossState, worldState);
+      resetEnemiesOnPlayerRespawn(combatState.enemies, config, combatState.bossState);
+      resetBossOnPlayerRespawn(combatState.bossState, worldState, combatState.enemies);
       events.push({ type: 'playerRespawned', x: cp.x, y: worldState.character.y, z: cp.z });
     }
 
@@ -1171,7 +1232,17 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
     }
   }
 
-  // Kuklaları, düşmanları ve bossu güncelle
+  // Kuklaları, bossu ve düşmanları güncelle
+  const bossEvents = stepBoss(combatState.bossState, worldState, combatState, simDt, config);
+  for (let i = 0; i < bossEvents.length; i++) {
+    const ev = bossEvents[i];
+    if (ev.type === 'bossHitPlayer') {
+      applyDamageToPlayer(combatState, ev, config, events);
+    } else {
+      events.push(ev);
+    }
+  }
+
   if (simDt > 0) {
     updateDummies(combatState.dummies, worldState, simDt, config);
     const enemyEvents = stepEnemies(combatState.enemies, worldState, combatState, simDt, config);
@@ -1183,11 +1254,6 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
         events.push(ev);
       }
     }
-  }
-
-  const bossEvents = stepBoss(combatState.bossState, worldState, combatState, simDt);
-  for (let i = 0; i < bossEvents.length; i++) {
-    events.push(bossEvents[i]);
   }
 
   // Odaklanan hedef geçerliliği (ölünce otomatik yakın hedefe geç veya menzil dışında bırak)

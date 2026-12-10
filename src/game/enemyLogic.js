@@ -81,6 +81,7 @@ export function createEnemiesState(config) {
       typeId: spec.id,
       name: spec.name,
       spec,
+      isBossGuard: Boolean(spawn.isBossGuard),
       spawnX: spawn.x,
       spawnZ: spawn.z,
       x: spawn.x,
@@ -88,6 +89,8 @@ export function createEnemiesState(config) {
       z: spawn.z,
       yaw: patrolPoints
         ? Math.atan2(patrolPoints[1].x - spawn.x, patrolPoints[1].z - spawn.z)
+        : spawn.isBossGuard
+        ? 0
         : Math.PI * 0.02 * ((idx % 3) - 1),
       radius: spec.radius,
       height: spec.height,
@@ -168,12 +171,24 @@ export function triggerDormantEnemies(enemies, groupId, config) {
   return awakened;
 }
 
-export function resetEnemiesOnPlayerRespawn(enemies, config) {
+export function resetEnemiesOnPlayerRespawn(enemies, config, bossState = null) {
   const respawnDead = config.combat.death.respawnEnemiesOnPlayerDeath;
+  const bossDefeated = Boolean(bossState?.arena?.defeated);
   const level = config.level || null;
 
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
+    if (e.isBossGuard && bossDefeated) {
+      e.alive = false;
+      e.visible = false;
+      e.sleeping = false;
+      e.hasAttackToken = false;
+      e.state = 'dead';
+      e.kbVx = 0;
+      e.kbVz = 0;
+      continue;
+    }
+
     if (e.startDormant && !e.triggered) {
       e.alive = false;
       e.visible = false;
@@ -188,7 +203,7 @@ export function resetEnemiesOnPlayerRespawn(enemies, config) {
 
     const wasDeadOrDying = !e.alive || e.state === 'dying' || e.state === 'dead';
 
-    if (wasDeadOrDying && !respawnDead) {
+    if (wasDeadOrDying && !respawnDead && !e.isBossGuard) {
       e.alive = false;
       e.visible = false;
       e.sleeping = false;
@@ -204,6 +219,8 @@ export function resetEnemiesOnPlayerRespawn(enemies, config) {
     e.y = getGroundHeightAt(e.x, e.z, level);
     e.yaw = e.patrolPoints
       ? Math.atan2(e.patrolPoints[1].x - e.spawnX, e.patrolPoints[1].z - e.spawnZ)
+      : e.isBossGuard
+      ? 0
       : Math.PI * 0.02 * ((i % 3) - 1);
     e.hp = e.maxHp;
     e.hasTakenDamage = false;
@@ -462,6 +479,7 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
   const maxAttackers = Math.max(1, config.enemies.maxSimultaneousAttackers ?? 2);
   const waitMin = config.enemies.waitOrbitMinDist ?? 30;
   const waitMax = config.enemies.waitOrbitMaxDist ?? 50;
+  const bossArenaLocked = Boolean(combatState.bossState?.arena?.locked);
 
   // 1) Uyku mesafesi kontrolü + saldırı sırası (en fazla 2 eşzamanlı saldırgan) dağıtımı
   _awakeAliveList.length = 0;
@@ -495,7 +513,7 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
 
     _awakeAliveList.push(e);
 
-    if (!playerAlive || e.state === 'emerging') {
+    if (!playerAlive || e.state === 'emerging' || (e.isBossGuard && !bossArenaLocked)) {
       e.hasAttackToken = false;
       continue;
     }
@@ -602,7 +620,10 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
         )
       : Math.hypot(e.spawnX - e.x, e.spawnZ - e.z);
 
-    const outOfLeash = !playerAlive || distFromHome > spec.leashRange || distToPlayer > spec.leashRange;
+    const guardActiveInArena = e.isBossGuard && bossArenaLocked;
+    const outOfLeash = guardActiveInArena
+      ? !playerAlive
+      : !playerAlive || distFromHome > spec.leashRange || distToPlayer > spec.leashRange;
 
     if (e.state === 'emerging') {
       e.hasAttackToken = false;
@@ -614,7 +635,11 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
         enterState(e, 'alert', 0.2);
       }
     } else if (e.state === 'idle') {
-      if (playerAlive && distToPlayer <= spec.detectRange && distFromHome <= spec.leashRange) {
+      if (e.isBossGuard) {
+        if (bossArenaLocked && playerAlive) {
+          enterState(e, 'alert', 0.12);
+        }
+      } else if (playerAlive && distToPlayer <= spec.detectRange && distFromHome <= spec.leashRange) {
         enterState(e, 'alert', spec.alertDurationMs / 1000);
       }
     } else if (e.state === 'patrol') {
