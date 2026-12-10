@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sinan-stage3a-v1';
+const CACHE_NAME = 'sinan-stage3a-v2';
 
 const PRECACHE_ASSETS = [
   './',
@@ -25,6 +25,7 @@ const PRECACHE_ASSETS = [
   './src/render/dummyVisual.js',
   './src/render/enemyVisual.js',
   './src/render/sceneRenderer.js',
+  './src/render/vfxManager.js',
   './src/ui/hud.js',
 ];
 

@@ -3,6 +3,7 @@ import { createCharacterVisual } from './characterVisual.js';
 import { createCheckpointVisuals } from './checkpointVisual.js';
 import { createDummyVisuals } from './dummyVisual.js';
 import { createEnemyVisuals } from './enemyVisual.js';
+import { createVfxManager } from './vfxManager.js';
 
 // Sahne kurulumu: tek bir düzlem üzerinde shader tabanlı anti-aliased 100/1000 ızgarası,
 // mesafe referans kutuları (500, 2000, 5000), test engelleri, kontrol noktaları, kuklalar, düşmanlar ve karakter.
@@ -246,6 +247,10 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
   scene.add(characterVisual.group);
   characterVisual.sync(worldState.character, combatState, 0);
 
+  // Havuzlu 3B vuruş ve hareket efektleri
+  const vfx = createVfxManager();
+  scene.add(vfx.group);
+
   const texelWorldSize = (frustumHalf * 2) / config.renderer.shadowMapSize;
 
   function resize(width, height) {
@@ -259,11 +264,12 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
       dummyVisuals.sync(currentCombatState.dummies);
     }
     if (enemyVisuals && currentCombatState) {
-      enemyVisuals.sync(currentCombatState.enemies, debugMode);
+      enemyVisuals.sync(currentCombatState.enemies, debugMode, simDt);
     }
     if (checkpointVisuals && currentCombatState) {
       checkpointVisuals.sync(currentCombatState.checkpoints, currentCombatState.activeCheckpoint.id, rawDt);
     }
+    vfx.update(rawDt, simDt);
 
     // Gölge titremesini önlemek için gölge hedefini texel adımlarına yuvarla
     const snapX = Math.round(characterState.x / texelWorldSize) * texelWorldSize;
@@ -279,6 +285,7 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
     checkpointVisuals?.dispose();
     dummyVisuals?.dispose();
     enemyVisuals?.dispose();
+    vfx.dispose();
     groundMesh.geometry.dispose();
     groundMesh.material.dispose();
     for (const item of colliderDisposables) {
@@ -288,6 +295,7 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
   }
 
   return {
+    vfx,
     resize,
     render,
     dispose,

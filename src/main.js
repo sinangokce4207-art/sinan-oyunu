@@ -157,9 +157,10 @@ function bootstrap() {
     const rawDt = Math.min(Math.max((nowMs - lastTimeMs) / 1000, 0), 0.05);
     lastTimeMs = nowMs;
 
-    // Sol fare tuşu basılı tutulduğu sürece hafif saldırıya devam et
+    // Sol fare tuşu veya Saldırı dokunmatik butonu basılı tutulduğu sürece hafif saldırıya devam et
+    const lightHeld = input.isLightAttackHeld() || hud.isLightButtonHeld();
     if (
-      input.isLightAttackHeld() &&
+      lightHeld &&
       !combatState.player.dead &&
       combatState.action.type !== 'roll' &&
       !combatState.bufferedAction &&
@@ -188,26 +189,70 @@ function bootstrap() {
 
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
-      if (ev.type === 'swing') {
+      if (ev.type === 'windup') {
+        if (ev.attackType === 'heavy') {
+          soundEngine.playHeavyCharge();
+        }
+      } else if (ev.type === 'swing') {
         soundEngine.playSwing(ev.attackType === 'heavy', ev.comboIndex);
+        if (ev.attackType === 'heavy') {
+          const shakeCfg = CONFIG.combat.cameraShake;
+          const yaw = worldState.character.yaw;
+          cameraController.addShake(
+            shakeCfg.heavySwingKickIntensity,
+            shakeCfg.heavySwingKickDurationMs,
+            Math.sin(yaw),
+            Math.cos(yaw)
+          );
+        }
       } else if (ev.type === 'hit') {
-        soundEngine.playHit(ev.isHeavy);
+        soundEngine.playHit(ev.isHeavy, ev.isFinisher);
         const shakeCfg = CONFIG.combat.cameraShake;
-        cameraController.addShake(
-          ev.isHeavy ? shakeCfg.heavyIntensity : shakeCfg.lightIntensity,
-          ev.isHeavy ? shakeCfg.heavyDurationMs : shakeCfg.lightDurationMs,
-          ev.dirX,
-          ev.dirZ
-        );
-        hud.spawnDamageNumber(ev.x, ev.y + 2.4, ev.z, ev.damage, ev.isHeavy);
+        const shakeIntensity = ev.isHeavy
+          ? shakeCfg.heavyIntensity
+          : (ev.isFinisher ? shakeCfg.finisherIntensity : shakeCfg.lightIntensity);
+        const shakeDur = ev.isHeavy
+          ? shakeCfg.heavyDurationMs
+          : (ev.isFinisher ? shakeCfg.finisherDurationMs : shakeCfg.lightDurationMs);
+        cameraController.addShake(shakeIntensity, shakeDur, ev.dirX, ev.dirZ);
+
+        sceneRenderer.vfx.spawnHitSparks({
+          x: ev.x,
+          y: ev.y,
+          z: ev.z,
+          dirX: ev.dirX,
+          dirZ: ev.dirZ,
+          isHeavy: ev.isHeavy,
+          isFinisher: ev.isFinisher,
+        });
+        hud.spawnDamageNumber(ev.x, ev.y + 2.4, ev.z, ev.damage, ev.isHeavy || ev.isFinisher);
       } else if (ev.type === 'dummyDefeated' || ev.type === 'enemyDefeated') {
         soundEngine.playDummyDefeat();
+        sceneRenderer.vfx.spawnDefeatBurst({
+          x: ev.x,
+          y: ev.y || 10,
+          z: ev.z,
+          isEnemy: ev.type === 'enemyDefeated',
+        });
       } else if (ev.type === 'roll') {
         soundEngine.playRoll();
+        sceneRenderer.vfx.spawnRollDust({
+          x: ev.x ?? worldState.character.x,
+          z: ev.z ?? worldState.character.z,
+          dirX: ev.dirX ?? Math.sin(worldState.character.yaw),
+          dirZ: ev.dirZ ?? Math.cos(worldState.character.yaw),
+        });
       } else if (ev.type === 'staminaEmpty') {
         soundEngine.playStaminaEmpty();
       } else if (ev.type === 'enemySwing') {
         soundEngine.playEnemySwing();
+      } else if (ev.type === 'enemyEvaded') {
+        soundEngine.playEvade();
+        sceneRenderer.vfx.spawnEvadeRing({
+          x: worldState.character.x,
+          z: worldState.character.z,
+        });
+        hud.showToast('SIYRILDI', 'evade', 1.0);
       } else if (ev.type === 'playerHit') {
         soundEngine.playPlayerHurt();
         const ph = CONFIG.combat.playerHealth;
@@ -218,6 +263,7 @@ function bootstrap() {
         cameraController.snapTo(ev.x, ev.z);
       } else if (ev.type === 'checkpointActivated') {
         soundEngine.playCheckpoint();
+        hud.showToast('Kontrol Noktası Kaydedildi', 'checkpoint', 1.5);
       }
     }
 
@@ -228,6 +274,7 @@ function bootstrap() {
     hud.updateJoystick(input.getJoystickVisualState());
     hud.updatePlayerHealth(combatState.player, CONFIG, rawDt);
     hud.updateStamina(combatState.stamina, combatState, CONFIG, rawDt);
+    hud.updateComboDots(combatState, rawDt);
     hud.updateWorldOverlay(combatState.dummies, combatState.enemies, debugMode, projectToView, viewWidth, viewHeight, rawDt);
 
     requestAnimationFrame(frame);

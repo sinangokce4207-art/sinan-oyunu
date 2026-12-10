@@ -90,6 +90,7 @@
   </div>
 
   <div id="world-overlay" class="world-overlay" aria-hidden="true"></div>
+  <div id="status-toast" class="status-toast" aria-live="polite"></div>
   <div id="damage-vignette" class="damage-vignette" aria-hidden="true"></div>
   <div id="death-fade" class="death-fade" aria-hidden="true"></div>
 
@@ -133,6 +134,11 @@
       aria-label="Saldırı (J / Sol tık)"
       title="Saldırı (J / Sol tık)"
     >
+      <div class="combo-dots" aria-hidden="true">
+        <span id="combo-dot-1" class="combo-dot"></span>
+        <span id="combo-dot-2" class="combo-dot"></span>
+        <span id="combo-dot-3" class="combo-dot"></span>
+      </div>
       <svg class="action-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M20 4L9 15" />
         <path d="M14 4h6v6" />

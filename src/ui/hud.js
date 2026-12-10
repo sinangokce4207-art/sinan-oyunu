@@ -56,6 +56,16 @@ export function createHud({
   let currentFps = 0;
   let lastJoyActive = false;
 
+  const statusToast = document.getElementById('status-toast');
+  const comboDots = [
+    document.getElementById('combo-dot-1'),
+    document.getElementById('combo-dot-2'),
+    document.getElementById('combo-dot-3'),
+  ];
+
+  let lightButtonHeld = false;
+  let toastTimer = 0;
+
   let hpTrailRatio = 1;
   let lastDisplayedHp = null;
   let staminaTrailRatio = 1;
@@ -84,6 +94,7 @@ export function createHud({
       e.stopPropagation();
       btn.blur();
       btn.classList.add('is-pressed');
+      if (actionType === 'light') lightButtonHeld = true;
       onUserGesture?.();
       onCombatAction?.(actionType);
     });
@@ -95,6 +106,7 @@ export function createHud({
     const releasePressed = (e) => {
       e.stopPropagation();
       btn.classList.remove('is-pressed');
+      if (actionType === 'light') lightButtonHeld = false;
     };
     btn.addEventListener('pointerup', releasePressed);
     btn.addEventListener('pointercancel', releasePressed);
@@ -109,6 +121,10 @@ export function createHud({
       }
     });
   }
+
+  window.addEventListener('blur', () => {
+    lightButtonHeld = false;
+  });
 
   bindCombatButton(lightBtn, 'light');
   bindCombatButton(heavyBtn, 'heavy');
@@ -431,6 +447,38 @@ export function createHud({
     }
   }
 
+  function showToast(text, variant = 'checkpoint', durationSec = 1.4) {
+    if (!statusToast) return;
+    statusToast.textContent = text;
+    statusToast.classList.remove('is-evade', 'is-checkpoint');
+    if (variant) statusToast.classList.add(`is-${variant}`);
+    statusToast.classList.add('is-visible');
+    toastTimer = durationSec;
+  }
+
+  function updateComboDots(combatState, rawDt) {
+    let lit = 0;
+    if (combatState.action.type === 'light') {
+      lit = combatState.action.comboIndex;
+    } else if (combatState.comboWindowTimer > 0) {
+      lit = combatState.comboNextIndex;
+    }
+    for (let i = 0; i < comboDots.length; i++) {
+      comboDots[i]?.classList.toggle('is-lit', i < lit);
+    }
+
+    if (toastTimer > 0) {
+      toastTimer = Math.max(0, toastTimer - rawDt);
+      if (toastTimer === 0) {
+        statusToast?.classList.remove('is-visible');
+      }
+    }
+  }
+
+  function isLightButtonHeld() {
+    return lightButtonHeld;
+  }
+
   function getFpsState() {
     return {
       visible: fpsVisible,
@@ -449,6 +497,9 @@ export function createHud({
     updateJoystick,
     updatePlayerHealth,
     updateStamina,
+    updateComboDots,
+    showToast,
+    isLightButtonHeld,
     spawnDamageNumber,
     updateWorldOverlay,
     getFpsState,

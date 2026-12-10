@@ -93,6 +93,8 @@ export function createCombatState(config) {
       aimTargetYaw: null,
       rollDirX: 0,
       rollDirZ: -1,
+      lungeVx: 0,
+      lungeVz: 0,
       isInvulnerable: false,
       invulnElapsed: 0,
     },
@@ -103,6 +105,7 @@ export function createCombatState(config) {
     trail: {
       active: false,
       isHeavy: false,
+      isFinisher: false,
       startDeg: 0,
       endDeg: 0,
       tiltRad: 0,
@@ -110,7 +113,7 @@ export function createCombatState(config) {
       progress: 0,
       fadeAlpha: 0,
       fadeTimer: 0,
-      fadeDuration: 0.16,
+      fadeDuration: 0.2,
     },
     dummies: createDummies(config),
     enemies: createEnemiesState(config),
@@ -235,13 +238,15 @@ function tryStartAction(type, combatState, worldState, inputMove, config, events
     act.aimTargetYaw = null;
     act.rollDirX = dirX;
     act.rollDirZ = dirZ;
+    act.lungeVx = 0;
+    act.lungeVz = 0;
     act.isInvulnerable = true;
     act.invulnElapsed = 0;
 
     combatState.comboNextIndex = 0;
     combatState.comboWindowTimer = 0;
 
-    events.push({ type: 'roll' });
+    events.push({ type: 'roll', x: char.x, z: char.z, dirX, dirZ });
     return true;
   }
 
@@ -262,6 +267,8 @@ function tryStartAction(type, combatState, worldState, inputMove, config, events
     act.knockback = spec.knockback;
     act.hitTargetIds.clear();
     act.aimTargetYaw = findAimAssistYaw(char, inputMove, combatState.dummies, combatState.enemies, config);
+    act.lungeVx = 0;
+    act.lungeVz = 0;
     act.isInvulnerable = false;
     act.invulnElapsed = 0;
 
@@ -286,6 +293,8 @@ function tryStartAction(type, combatState, worldState, inputMove, config, events
   act.knockback = spec.knockback;
   act.hitTargetIds.clear();
   act.aimTargetYaw = findAimAssistYaw(char, inputMove, combatState.dummies, combatState.enemies, config);
+  act.lungeVx = 0;
+  act.lungeVz = 0;
   act.isInvulnerable = false;
   act.invulnElapsed = 0;
 
@@ -296,16 +305,18 @@ function tryStartAction(type, combatState, worldState, inputMove, config, events
   return true;
 }
 
-function beginTrail(combatState, act) {
+function beginTrail(combatState, act, config) {
   const t = combatState.trail;
   t.active = true;
   t.isHeavy = act.type === 'heavy';
+  t.isFinisher = act.type === 'light' && act.comboIndex === config.combat.light.comboCount;
   t.startDeg = act.swing.startDeg;
   t.endDeg = act.swing.endDeg;
   t.tiltRad = act.swing.tiltRad;
   t.range = act.range;
   t.progress = 0;
   t.fadeAlpha = 1;
+  t.fadeDuration = t.isHeavy ? 0.27 : (t.isFinisher ? 0.22 : 0.19);
   t.fadeTimer = t.fadeDuration;
 }
 
@@ -339,7 +350,12 @@ function evaluateArcHits(combatState, worldState, config, events) {
   const fz = Math.cos(char.yaw);
   const halfArcRad = (act.arcAngleDeg * 0.5) * (Math.PI / 180);
   const isHeavy = act.type === 'heavy';
-  const hitStopSec = (isHeavy ? config.combat.hitStop.heavyMs : config.combat.hitStop.lightMs) / 1000;
+  const isFinisher = act.type === 'light' && act.comboIndex === config.combat.light.comboCount;
+  const hitStopSec = (
+    isHeavy
+      ? config.combat.hitStop.heavyMs
+      : (isFinisher ? config.combat.hitStop.lightFinisherMs : config.combat.hitStop.lightMs)
+  ) / 1000;
 
   for (let i = 0; i < dummies.length; i++) {
     const d = dummies[i];
@@ -361,7 +377,7 @@ function evaluateArcHits(combatState, worldState, config, events) {
     d.wobbleTimer = d.wobbleDuration;
     d.wobbleDirX = hitVec.kx;
     d.wobbleDirZ = hitVec.kz;
-    d.wobbleIntensity = isHeavy ? 1.35 : 0.9;
+    d.wobbleIntensity = isHeavy ? 1.4 : (isFinisher ? 1.15 : 0.9);
 
     combatState.hitStopTimer = Math.max(combatState.hitStopTimer, hitStopSec);
 
@@ -378,6 +394,7 @@ function evaluateArcHits(combatState, worldState, config, events) {
       dirX: hitVec.kx,
       dirZ: hitVec.kz,
       isHeavy,
+      isFinisher,
     });
 
     if (d.hp <= 0) {
@@ -385,7 +402,7 @@ function evaluateArcHits(combatState, worldState, config, events) {
       d.respawnTimer = config.combat.dummies.respawnDelayMs / 1000;
       d.kbVx = 0;
       d.kbVz = 0;
-      events.push({ type: 'dummyDefeated', dummyId: d.id, x: d.x, z: d.z });
+      events.push({ type: 'dummyDefeated', dummyId: d.id, x: d.x, y: d.height * 0.5, z: d.z });
     }
   }
 
@@ -420,13 +437,14 @@ function evaluateArcHits(combatState, worldState, config, events) {
       dirX: hitVec.kx,
       dirZ: hitVec.kz,
       isHeavy,
+      isFinisher,
     });
 
     if (dmgRes.interrupted) {
       events.push({ type: 'enemyInterrupted', enemyId: e.id });
     }
     if (dmgRes.defeated) {
-      events.push({ type: 'enemyDefeated', enemyId: e.id, x: e.x, z: e.z });
+      events.push({ type: 'enemyDefeated', enemyId: e.id, x: e.x, y: e.height * 0.5, z: e.z });
     }
   }
 }
@@ -684,6 +702,8 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
       act.phase = 'none';
       act.phaseElapsed = 0;
       act.phaseDuration = 0;
+      act.lungeVx = 0;
+      act.lungeVz = 0;
       act.isInvulnerable = false;
     }
   } else if (act.type === 'light' || act.type === 'heavy') {
@@ -699,7 +719,19 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
       act.phaseElapsed -= windupSec;
       act.phase = 'active';
       act.phaseDuration = activeSec;
-      beginTrail(combatState, act);
+
+      // Vuruş anında öne adım / hamle ivmesi
+      const char = worldState.character;
+      const fx = Math.sin(char.yaw);
+      const fz = Math.cos(char.yaw);
+      const lungeSpd =
+        act.type === 'heavy'
+          ? (spec.lungeSpeed || 0)
+          : (spec.lungeSpeeds?.[(act.comboIndex - 1) % spec.comboCount] || 0);
+      act.lungeVx = fx * lungeSpd;
+      act.lungeVz = fz * lungeSpd;
+
+      beginTrail(combatState, act, config);
       events.push({ type: 'swing', attackType: act.type, comboIndex: act.comboIndex });
     }
 
@@ -714,6 +746,12 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
         combatState.trail.progress = 1;
         combatState.trail.fadeTimer = combatState.trail.fadeDuration;
       }
+    }
+
+    if (simDt > 0 && (Math.abs(act.lungeVx) > 0.05 || Math.abs(act.lungeVz) > 0.05)) {
+      const lungeDamp = Math.exp(-18 * simDt);
+      act.lungeVx *= lungeDamp;
+      act.lungeVz *= lungeDamp;
     }
 
     if (act.phase === 'recovery' && act.phaseElapsed >= recoverySec) {
@@ -731,6 +769,8 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
       act.phase = 'none';
       act.phaseElapsed = 0;
       act.phaseDuration = 0;
+      act.lungeVx = 0;
+      act.lungeVz = 0;
       act.aimTargetYaw = null;
 
       if (combatState.bufferedAction && combatState.bufferedAction.remainingSec > 0) {
@@ -747,7 +787,7 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
         canTurn: act.phase === 'windup',
         overrideVelocity: null,
         overrideTargetYaw: act.phase === 'windup' ? act.aimTargetYaw : null,
-        extraVelocity: { vx: p.kbVx, vz: p.kbVz },
+        extraVelocity: { vx: p.kbVx + act.lungeVx, vz: p.kbVz + act.lungeVz },
         activeDummies: combatState.dummies,
         activeEnemies: combatState.enemies,
       };

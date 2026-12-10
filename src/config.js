@@ -25,8 +25,8 @@ export const CONFIG = Object.freeze({
 
   camera: Object.freeze({
     fov: 30,              // Dar perspektif görüş açısı (derece)
-    anglesDeg: Object.freeze([45, 56, 64]), // Zemin düzlemine göre yükseklik açıları
-    defaultAngleIndex: 1, // Başlangıç açısı: 56° (döngü: 56° -> 64° -> 45°)
+    anglesDeg: Object.freeze([30, 45, 56, 64]), // Zemin düzlemine göre yükseklik açıları
+    defaultAngleIndex: 2, // Başlangıç açısı: 56° (döngü: 56° -> 64° -> 30° -> 45°)
     angleSmoothness: 8,   // Açı değişimi yumuşak geçiş katsayısı
     followSmoothness: 9,  // Karakter takip yumuşaklığı
     zoom: Object.freeze({
@@ -170,10 +170,11 @@ export const CONFIG = Object.freeze({
       range: 14,              // Vuruş yayı menzili (birim)
       arcAngleDeg: 118,       // Vuruş yayı açısı (derece)
       knockback: 6.5,         // Geri itilme mesafesi (birim)
+      lungeSpeeds: Object.freeze([52, 62, 88]), // Vuruş anında öne atılma hızı (birim/sn)
       swings: Object.freeze([
-        Object.freeze({ startDeg: -76, endDeg: 82,  tiltRad: 0.08 }),
-        Object.freeze({ startDeg: 82,  endDeg: -76, tiltRad: -0.08 }),
-        Object.freeze({ startDeg: -96, endDeg: 104, tiltRad: 0.18 }),
+        Object.freeze({ startDeg: -82,  endDeg: 90,   tiltRad: 0.10 }),
+        Object.freeze({ startDeg: 90,   endDeg: -84,  tiltRad: -0.10 }),
+        Object.freeze({ startDeg: -102, endDeg: 118,  tiltRad: 0.22 }),
       ]),
     }),
 
@@ -186,7 +187,8 @@ export const CONFIG = Object.freeze({
       range: 16,              // Vuruş yayı menzili (birim)
       arcAngleDeg: 138,       // Vuruş yayı açısı (derece)
       knockback: 16.0,        // Ağır saldırı geri itilme mesafesi (birim)
-      swing: Object.freeze({ startDeg: -108, endDeg: 112, tiltRad: 0.24 }),
+      lungeSpeed: 102,        // Ağır vuruşta ileri hamle hızı (birim/sn)
+      swing: Object.freeze({ startDeg: -118, endDeg: 126, tiltRad: 0.26 }),
     }),
 
     roll: Object.freeze({
@@ -199,16 +201,21 @@ export const CONFIG = Object.freeze({
 
     hitStop: Object.freeze({
       lightMs: 50,
+      lightFinisherMs: 75,    // 3. kombo bitiriş vuruşu duraksaması (ms)
       heavyMs: 110,
       timeScale: 0,           // 0 = tam donma
     }),
 
     cameraShake: Object.freeze({
-      lightIntensity: 1.6,
-      lightDurationMs: 115,
-      heavyIntensity: 4.2,
-      heavyDurationMs: 215,
-      frequencyHz: 38,
+      lightIntensity: 2.0,
+      lightDurationMs: 125,
+      finisherIntensity: 2.6,
+      finisherDurationMs: 150,
+      heavyIntensity: 5.0,
+      heavyDurationMs: 235,
+      heavySwingKickIntensity: 0.75,
+      heavySwingKickDurationMs: 80,
+      frequencyHz: 40,
     }),
 
     dummies: Object.freeze({
@@ -228,7 +235,7 @@ export const CONFIG = Object.freeze({
     }),
 
     audio: Object.freeze({
-      masterVolume: 0.34,
+      masterVolume: 0.38,
     }),
   }),
 
@@ -236,19 +243,19 @@ export const CONFIG = Object.freeze({
   checkpoints: Object.freeze({
     activationRadius: 15,
     points: Object.freeze([
-      Object.freeze({ id: 'cp-near-spawn', x: -30, z: 24,    label: 'Başlangıç Kampı' }),
-      Object.freeze({ id: 'cp-north-5000', x: 0,   z: -4710, label: 'Kuzey Sınırı' }),
+      Object.freeze({ id: 'cp-near-spawn', x: -28, z: 22,   label: 'Başlangıç Kampı' }),
+      Object.freeze({ id: 'cp-north-camp', x: 0,   z: -210, label: 'Kuzey Kampı' }),
     ]),
   }),
 
-  // Düşman ayarları ve başlangıç yerleşimi (~5000 birim kuzeyde 3 iskelet grubu)
+  // Düşman ayarları ve başlangıç yerleşimi (doğuş noktasının doğusunda yakında 3 iskelet)
   enemies: Object.freeze({
     types: ENEMY_TYPES,
     interruptWindupOnLightHit: true, // true: hafif vuruş hazırlıktaki düşmanı bozar
     spawns: Object.freeze([
-      Object.freeze({ id: 'skeleton-1', type: 'skeleton', x: 0,   z: -4890 }),
-      Object.freeze({ id: 'skeleton-2', type: 'skeleton', x: -42, z: -4920 }),
-      Object.freeze({ id: 'skeleton-3', type: 'skeleton', x: 42,  z: -4920 }),
+      Object.freeze({ id: 'skeleton-1', type: 'skeleton', x: 155, z: -15 }),
+      Object.freeze({ id: 'skeleton-2', type: 'skeleton', x: 188, z: -48 }),
+      Object.freeze({ id: 'skeleton-3', type: 'skeleton', x: 190, z: 18 }),
     ]),
   }),
 

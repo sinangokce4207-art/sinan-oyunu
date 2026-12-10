@@ -1,8 +1,8 @@
 import * as THREE from '../../vendor/three/three.module.js';
 
 // Düşman 3B görselleri (İskelet):
-// - İnce beyaz kapsül gövde, kafatası yüz işareti ve elinde küçük kılıç
-// - Saldırı hazırlığında kırmızı parlama + yerde vuruş yayını gösteren uyarı alanı
+// - İnce beyaz kapsül gövde, kafatası yüz işareti, elinde küçük kılıç ve yürüyüş salınımı
+// - Saldırı hazırlığında kırmızı parlama + yerde net kenar çizgili uyarı vuruş yayı
 // - Vurulunca beyaz parlama, sallanma, ölünce yere yıkılıp 1 sn'de kaybolma
 // - Hata ayıklama modunda yerde fark etme (120) ve takip sınırı (250) daireleri
 
@@ -40,6 +40,17 @@ function createCircleLoopGeometry(radius, segments = 48) {
   return new THREE.BufferGeometry().setFromPoints(pts);
 }
 
+function createSectorBorderGeometry(radius, arcRad, segments = 24) {
+  const pts = [new THREE.Vector3(0, 0, 0)];
+  const half = arcRad * 0.5;
+  for (let i = 0; i <= segments; i++) {
+    const a = -half + (i / segments) * arcRad;
+    pts.push(new THREE.Vector3(Math.sin(a) * radius, 0, Math.cos(a) * radius));
+  }
+  pts.push(new THREE.Vector3(0, 0, 0));
+  return new THREE.BufferGeometry().setFromPoints(pts);
+}
+
 export function createEnemyVisuals(config, enemies) {
   const group = new THREE.Group();
   group.name = 'EnemiesRoot';
@@ -71,9 +82,14 @@ export function createEnemyVisuals(config, enemies) {
     transparent: true,
     opacity: 0.5,
   });
-  sharedMaterials.push(detectLineMat, leashLineMat);
+  const warnRimMat = new THREE.LineBasicMaterial({
+    color: 0xff5a4a,
+    transparent: true,
+    opacity: 0.9,
+  });
+  sharedMaterials.push(detectLineMat, leashLineMat, warnRimMat);
 
-  const entries = enemies.map((e) => {
+  const entries = enemies.map((e, idx) => {
     const spec = e.spec;
     const root = new THREE.Group();
     root.position.set(e.x, 0, e.z);
@@ -88,7 +104,6 @@ export function createEnemyVisuals(config, enemies) {
     const pivot = new THREE.Group();
     root.add(pivot);
 
-    // İskelet materyalleri (her düşmanda bağımsız parlama ve ölüm solması için ayrı)
     const boneMat = new THREE.MeshStandardMaterial({
       color: spec.color,
       roughness: 0.58,
@@ -158,10 +173,11 @@ export function createEnemyVisuals(config, enemies) {
     guardMesh.position.set(0, 0, capRadius + 0.75);
     weaponPivot.add(guardMesh);
 
-    // Saldırı uyarısı: yerde vuruş alanı yayı (CircleGeometry XZ düzleminde +Z merkezli)
+    // Saldırı uyarısı: yerde vuruş alanı yayı + keskin kırmızı kenar çizgisi
     const arcRad = (spec.attackArcDeg * Math.PI) / 180;
+    const warnRadius = spec.attackRange + 0.6;
     const thetaStart = -Math.PI * 0.5 - arcRad * 0.5;
-    const warnGeo = trackGeo(new THREE.CircleGeometry(spec.attackRange + 0.6, 28, thetaStart, arcRad));
+    const warnGeo = trackGeo(new THREE.CircleGeometry(warnRadius, 28, thetaStart, arcRad));
 
     const warnFrameMat = new THREE.MeshBasicMaterial({
       color: 0xff2b2b,
@@ -191,6 +207,12 @@ export function createEnemyVisuals(config, enemies) {
     warnFillMesh.visible = false;
     root.add(warnFillMesh);
 
+    const warnRimGeo = trackGeo(createSectorBorderGeometry(warnRadius, arcRad, 24));
+    const warnRimLine = new THREE.Line(warnRimGeo, warnRimMat);
+    warnRimLine.position.y = 0.18;
+    warnRimLine.visible = false;
+    root.add(warnRimLine);
+
     // Hata ayıklama daireleri (farketme ve takip sınırı)
     const detectGeo = trackGeo(createCircleLoopGeometry(spec.detectRange, 56));
     const detectLoop = new THREE.LineLoop(detectGeo, detectLineMat);
@@ -211,15 +233,17 @@ export function createEnemyVisuals(config, enemies) {
       shadowMesh,
       warnFrameMesh,
       warnFillMesh,
+      warnRimLine,
       warnFrameMat,
       warnFillMat,
       detectLoop,
       leashLoop,
+      walkPhase: idx * 1.3,
       materials: [boneMat, trimMat, swordMat],
     };
   });
 
-  function sync(currentEnemies, debugMode = false) {
+  function sync(currentEnemies, debugMode = false, dt = 0.016) {
     for (let i = 0; i < currentEnemies.length; i++) {
       const e = currentEnemies[i];
       const entry = entries[i];
@@ -246,6 +270,7 @@ export function createEnemyVisuals(config, enemies) {
         entry.pivot.position.y = ease * 1.4;
         entry.warnFrameMesh.visible = false;
         entry.warnFillMesh.visible = false;
+        entry.warnRimLine.visible = false;
         entry.shadowMesh.visible = deathT < 0.7;
 
         const alpha = 1 - deathT;
@@ -258,12 +283,19 @@ export function createEnemyVisuals(config, enemies) {
       }
 
       entry.shadowMesh.visible = true;
-      entry.pivot.position.y = 0;
       for (const mat of entry.materials) {
         mat.opacity = 1;
       }
 
-      // Sallanma animasyonu
+      // Yürüyüş salınımı + vuruş sallanması
+      let walkBobY = 0;
+      let walkSwayZ = 0;
+      if (e.moveSpeedNow > 1) {
+        entry.walkPhase += dt * 11;
+        walkBobY = Math.abs(Math.sin(entry.walkPhase)) * 0.45;
+        walkSwayZ = Math.cos(entry.walkPhase) * 0.05;
+      }
+
       if (e.wobbleTimer > 0 && e.wobbleDuration > 0) {
         const prog = 1 - e.wobbleTimer / e.wobbleDuration;
         const tilt = Math.sin(Math.min(prog * 9, Math.PI * 0.5)) * Math.cos(prog * Math.PI * 3.2) * Math.exp(-3.4 * prog) * 0.28;
@@ -271,9 +303,11 @@ export function createEnemyVisuals(config, enemies) {
         const sinY = Math.sin(e.yaw);
         const localX = e.wobbleDirX * cosY - e.wobbleDirZ * sinY;
         const localZ = e.wobbleDirX * sinY + e.wobbleDirZ * cosY;
+        entry.pivot.position.y = walkBobY;
         entry.pivot.rotation.set(localZ * tilt, 0, -localX * tilt);
       } else {
-        entry.pivot.rotation.set(0, 0, 0);
+        entry.pivot.position.y = walkBobY;
+        entry.pivot.rotation.set(e.moveSpeedNow > 1 ? 0.07 : 0, 0, walkSwayZ);
       }
 
       // Kılıç animasyonu ve saldırı uyarısı
@@ -281,7 +315,6 @@ export function createEnemyVisuals(config, enemies) {
         const p = clamp(e.windupProgress, 0, 1);
         entry.weaponPivot.rotation.set(-0.35 * p, -0.55 - 0.9 * p, 0);
 
-        // Belirgin kırmızı parlama + yerde büyüyen uyarı yayı
         const pulse = 0.65 + 0.65 * Math.sin(p * Math.PI * 3) * 0.4 + p * 0.55;
         for (const mat of entry.materials) {
           mat.emissive.setHex(0xff1e1e);
@@ -290,6 +323,7 @@ export function createEnemyVisuals(config, enemies) {
 
         entry.warnFrameMesh.visible = true;
         entry.warnFillMesh.visible = true;
+        entry.warnRimLine.visible = true;
         const fillScale = 0.12 + p * 0.88;
         entry.warnFillMesh.scale.set(fillScale, fillScale, 1);
         entry.warnFrameMat.opacity = 0.22 + 0.12 * p;
@@ -300,18 +334,21 @@ export function createEnemyVisuals(config, enemies) {
         entry.weaponPivot.rotation.set(0.05, -1.45 + swingEase * 2.9, 0);
         entry.warnFrameMesh.visible = false;
         entry.warnFillMesh.visible = false;
+        entry.warnRimLine.visible = false;
       } else if (e.state === 'recovery') {
         const p = clamp(e.stateTimer / Math.max(e.stateDuration, 1e-4), 0, 1);
         entry.weaponPivot.rotation.set(0.05 + 0.1 * p, 1.45 - 2.0 * p, 0);
         entry.warnFrameMesh.visible = false;
         entry.warnFillMesh.visible = false;
+        entry.warnRimLine.visible = false;
       } else {
         entry.weaponPivot.rotation.set(0.18, -0.55, 0);
         entry.warnFrameMesh.visible = false;
         entry.warnFillMesh.visible = false;
+        entry.warnRimLine.visible = false;
       }
 
-      // Vurulunca kısa beyaz parlama (hazırlık kırmızısının üstüne öncelikli basar)
+      // Vurulunca kısa beyaz parlama
       if (e.flashTimer > 0) {
         const flashRatio = clamp(e.flashTimer / Math.max(e.spec.flashDurationMs / 1000, 1e-4), 0, 1);
         for (const mat of entry.materials) {
