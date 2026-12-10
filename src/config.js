@@ -1,15 +1,16 @@
 import { ENEMY_TYPES } from './game/enemyTypes.js';
+import { LEVEL_1_PART_A } from './game/levelData.js';
 
 // Tüm oyun, dünya, karakter, kamera, kontrol, dövüş, düşman ve hata ayıklama ayarları tek merkezdedir.
+// Harita ölçüleri, nesne yerleşimi ve düşman yerleri ./game/levelData.js içinden okunur.
 // Ölçek kuralı: 1 birim = 10 cm (10 birim = 1 metre).
-
-const ENEMY_GROUP_BASE_DISTANCE = 160; // Test grupları temel mesafesi (x, 2x, 4x)
 
 export const CONFIG = Object.freeze({
   world: Object.freeze({
     unitCm: 10,
     width: 10800,
     depth: 10800,
+    playableBounds: LEVEL_1_PART_A.playableBounds, // ~3000 (D-B) x 6000 (G-K) görünmez dış sınır
     gridMinorStep: 100,   // Her 100 birimde (10 m) ince çizgi
     gridMajorStep: 1000,  // Her 1000 birimde (100 m) belirgin çizgi
     boundaryVisualWidth: 24,
@@ -20,9 +21,9 @@ export const CONFIG = Object.freeze({
     radius: 4.2,          // ~84 cm genişlik
     moveSpeed: 50,        // birim/saniye (5 m/s)
     turnSpeed: 14,        // Hareket yönüne yumuşak dönüş katsayısı (1/sn)
-    spawnX: 0,
-    spawnZ: 0,
-    initialYaw: Math.PI,  // Ekran yukarısına (-Z) dönük başlangıç
+    spawnX: LEVEL_1_PART_A.playerSpawn.x,
+    spawnZ: LEVEL_1_PART_A.playerSpawn.z,
+    initialYaw: LEVEL_1_PART_A.playerSpawn.yaw, // Ekran yukarısına (-Z / kuzeye) dönük başlangıç
   }),
 
   camera: Object.freeze({
@@ -39,6 +40,12 @@ export const CONFIG = Object.freeze({
       pinchSensitivity: 0.75,
       smoothness: 12,
     }),
+    occlusion: Object.freeze({
+      targetOpacity: 0.35, // %65 saydam (opacity = 0.35)
+      fadeSmoothness: 12,
+      padXZ: 3.5,
+      charTargetHeight: 11,
+    }),
     near: 5,
     far: 10000,
   }),
@@ -50,46 +57,9 @@ export const CONFIG = Object.freeze({
     pinchDragThresholdPx: 10, // İkinci parmak pinch algılama eşiği
   }),
 
-  // Mesafeyi hissetmek için merkezden 500, 2000 ve 5000 birim uzaklıkta farklı renkli büyük kutular
-  landmarks: Object.freeze([
-    Object.freeze({
-      distance: 500,
-      size: Object.freeze([26, 48, 26]),
-      color: 0xc98a38, // Sıcak kehribar / altın
-      label: '500',
-      directions: Object.freeze([[0, -1], [1, 0], [-1, 0], [0, 1]]),
-    }),
-    Object.freeze({
-      distance: 2000,
-      size: Object.freeze([50, 96, 50]),
-      color: 0xa63434, // Koyu kızıl
-      label: '2000',
-      directions: Object.freeze([[0, -1], [1, 0], [-1, 0], [0, 1]]),
-    }),
-    Object.freeze({
-      distance: 5000,
-      size: Object.freeze([90, 175, 90]),
-      color: 0x3b8091, // Soğuk çelik camgöbeği
-      label: '5000',
-      directions: Object.freeze([[0, -1], [1, 0], [-1, 0], [0, 1]]),
-    }),
-  ]),
-
-  // Çarpışma testi için başlangıç çevresindeki engel kutuları (karakter içinden geçemez)
-  obstacles: Object.freeze([
-    Object.freeze({ x: -65,  z: -85,  width: 32, height: 26, depth: 32 }),
-    Object.freeze({ x: 75,   z: -70,  width: 48, height: 22, depth: 20 }),
-    Object.freeze({ x: 0,    z: -145, width: 56, height: 30, depth: 22 }),
-    // Dar geçit testi
-    Object.freeze({ x: -120, z: 30,   width: 28, height: 28, depth: 54 }),
-    Object.freeze({ x: -68,  z: 30,   width: 28, height: 28, depth: 54 }),
-    // L-şekilli köşe testi
-    Object.freeze({ x: 110,  z: 55,   width: 50, height: 24, depth: 20 }),
-    Object.freeze({ x: 125,  z: 90,   width: 20, height: 24, depth: 50 }),
-    // Güney bölgesi engelleri
-    Object.freeze({ x: -35,  z: 120,  width: 36, height: 18, depth: 28 }),
-    Object.freeze({ x: 55,   z: 145,  width: 24, height: 34, depth: 24 }),
-  ]),
+  landmarks: Object.freeze([]),
+  obstacles: Object.freeze([]),
+  level: LEVEL_1_PART_A,
 
   renderer: Object.freeze({
     maxPixelRatio: 2,
@@ -97,8 +67,8 @@ export const CONFIG = Object.freeze({
     shadowFrustumHalf: 190,
     backgroundColor: 0x11141a,
     groundColor: 0x222731,
-    gridMinorColor: 0x52607a,
-    gridMajorColor: 0xc78f46,
+    gridMinorColor: 0x454d5e,
+    gridMajorColor: 0x8b6a3c,
     boundaryColor: 0xa13b3b,
     obstacleColor: 0x4b5568,
     characterBodyColor: 0x4a556a,
@@ -128,8 +98,10 @@ export const CONFIG = Object.freeze({
     fpsSampleWindowMs: 250,
   }),
 
-  // Aşama 2 + 3A + 3B: Dövüş hissi, odaklanma, oyuncu canı, ölüm/doğma, stamina ve kuklalar
+  // Aşama 2 + 3A + 3B + 4A: Dövüş hissi, silahsız başlangıç, odaklanma, oyuncu canı, ölüm/doğma, stamina
   combat: Object.freeze({
+    playerStartsArmed: LEVEL_1_PART_A.playerStartsArmed,
+
     playerHealth: Object.freeze({
       maxHp: 100,
       hitFlashDurationMs: 170,
@@ -241,11 +213,7 @@ export const CONFIG = Object.freeze({
       wobbleDurationMs: 380,  // Sallanma animasyonu süresi (ms)
       wobbleMaxAngleRad: 0.30,
       knockbackDecay: 14,     // Geri itilme sönümleme katsayısı
-      spawns: Object.freeze([
-        Object.freeze({ id: 'dummy-1', x: 0,   z: -42 }),
-        Object.freeze({ id: 'dummy-2', x: -38, z: -26 }),
-        Object.freeze({ id: 'dummy-3', x: 40,  z: -22 }),
-      ]),
+      spawns: LEVEL_1_PART_A.dummies,
     }),
 
     audio: Object.freeze({
@@ -253,17 +221,13 @@ export const CONFIG = Object.freeze({
     }),
   }),
 
-  // Kontrol noktaları (başlangıç noktası ilk kontrol noktasıdır; 15 birim yaklaşınca aktifleşir)
+  // Kontrol noktaları (Başlangıç, Kamp ve Yol Sonu / Şehir Kapısı)
   checkpoints: Object.freeze({
-    activationRadius: 15,
-    points: Object.freeze([
-      Object.freeze({ id: 'cp-near-spawn', x: -28, z: 22,   label: 'Başlangıç Kampı' }),
-      Object.freeze({ id: 'cp-north-camp', x: 0,   z: -210, label: 'Kuzey Kampı' }),
-      Object.freeze({ id: 'cp-east-camp',  x: 455, z: -36,  label: 'Doğu Kampı' }),
-    ]),
+    activationRadius: 18,
+    points: LEVEL_1_PART_A.checkpoints,
   }),
 
-  // Düşman ayarları ve Aşama 3B test yerleşimi (x = 160 birim: x, 2x, 4x)
+  // Düşman ayarları ve Aşama 4A seviye yerleşimi
   enemies: Object.freeze({
     types: ENEMY_TYPES,
     interruptWindupOnLightHit: true, // true: hafif vuruş (izin veren tiplerde) hazırlığı bozar
@@ -271,25 +235,12 @@ export const CONFIG = Object.freeze({
     waitOrbitMinDist: 30,            // Sıra bekleyen düşmanların en yakın mesafesi (birim)
     waitOrbitMaxDist: 50,            // Sıra bekleyen düşmanların en uzak mesafesi (birim)
     sleepDistance: 1500,             // Bu mesafeden uzak düşmanların YZ ve animasyonu durur
-    groupBaseDistance: ENEMY_GROUP_BASE_DISTANCE, // Test grupları temel mesafesi (x)
-    spawns: Object.freeze([
-      // x (~160 birim): 3 İskelet
-      Object.freeze({ id: 'skeleton-1', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE - 4,  z: -22 }),
-      Object.freeze({ id: 'skeleton-2', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE + 6,  z: 12 }),
-      Object.freeze({ id: 'skeleton-3', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE + 22, z: -5 }),
-      // 2x (~320 birim): 2 Zombi + 1 İskelet
-      Object.freeze({ id: 'zombie-1',   type: 'zombie',   x: ENEMY_GROUP_BASE_DISTANCE * 2 - 5,  z: -24 }),
-      Object.freeze({ id: 'zombie-2',   type: 'zombie',   x: ENEMY_GROUP_BASE_DISTANCE * 2 + 4,  z: 18 }),
-      Object.freeze({ id: 'skeleton-4', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE * 2 + 24, z: -3 }),
-      // 4x (~640 birim): 2 Asker + 2 İskelet
-      Object.freeze({ id: 'soldier-1',  type: 'soldier',  x: ENEMY_GROUP_BASE_DISTANCE * 4 - 12, z: -22 }),
-      Object.freeze({ id: 'soldier-2',  type: 'soldier',  x: ENEMY_GROUP_BASE_DISTANCE * 4 - 8,  z: 18 }),
-      Object.freeze({ id: 'skeleton-5', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE * 4 + 18, z: -16 }),
-      Object.freeze({ id: 'skeleton-6', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE * 4 + 20, z: 14 }),
-    ]),
+    emergeDurationMs: 1000,          // Kılıç alınınca yerden doğma animasyon süresi (ms)
+    spawns: LEVEL_1_PART_A.enemies,
   }),
 
   debug: Object.freeze({
     enabledByDefault: false,
+    mapVisibleByDefault: false,
   }),
 });

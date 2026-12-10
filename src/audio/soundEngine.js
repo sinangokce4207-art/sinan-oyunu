@@ -606,6 +606,134 @@ export function createSoundEngine(config) {
     };
   }
 
+  function playPickup() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const notes = [392, 523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.055;
+      const dur = 0.28;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.22, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+
+      osc.connect(gain);
+      gain.connect(shaper);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+    });
+  }
+
+  function playChestOpen() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = 0.22;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.linearRampToValueAtTime(240, now + 0.1);
+    osc.frequency.exponentialRampToValueAtTime(115, now + dur);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(680, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  function playInteract() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(680, now + 0.08);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  function playAmbushRise() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = 0.65;
+
+    // Yerden doğma uğultusu + kemik tıkırtısı
+    const rumble = ctx.createOscillator();
+    rumble.type = 'triangle';
+    rumble.frequency.setValueAtTime(88, now);
+    rumble.frequency.exponentialRampToValueAtTime(42, now + dur);
+
+    const rGain = ctx.createGain();
+    rGain.gain.setValueAtTime(0.001, now);
+    rGain.gain.linearRampToValueAtTime(0.42, now + 0.12);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    rumble.connect(rGain);
+    rGain.connect(shaper);
+    rumble.start(now);
+    rumble.stop(now + dur + 0.02);
+    rumble.onended = () => {
+      rumble.disconnect();
+      rGain.disconnect();
+    };
+
+    for (let k = 0; k < 3; k++) {
+      const start = now + k * 0.14;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1100 + k * 240, start);
+      filter.Q.value = 3.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.24, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.08);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(masterGain);
+      src.start(start);
+      src.stop(start + 0.1);
+      src.onended = () => {
+        src.disconnect();
+        filter.disconnect();
+        g.disconnect();
+      };
+    }
+  }
+
   return {
     unlock,
     playHeavyCharge,
@@ -622,5 +750,9 @@ export function createSoundEngine(config) {
     playShieldBlock,
     playShieldBreak,
     playLockOn,
+    playPickup,
+    playChestOpen,
+    playInteract,
+    playAmbushRise,
   };
 }

@@ -13,6 +13,8 @@ import {
 //   Can 0 olunca -> dying (1 sn yıkılıp kaybolma) -> dead
 
 export const ENEMY_STATE_LABELS = Object.freeze({
+  dormant: 'Gizli',
+  emerging: 'Yerden çıkıyor',
   idle: 'Bekleme',
   alert: 'Fark etme',
   chase: 'Kovalama',
@@ -49,6 +51,7 @@ export function createEnemiesState(config) {
     if (!spec) {
       throw new Error(`Bilinmeyen düşman tipi: ${spawn.type}`);
     }
+    const startDormant = Boolean(spawn.startDormant);
     return {
       id: spawn.id,
       typeId: spec.id,
@@ -64,10 +67,14 @@ export function createEnemiesState(config) {
       hp: spec.maxHp,
       maxHp: spec.maxHp,
       hasTakenDamage: false,
-      alive: true,
-      visible: true,
+      alive: !startDormant,
+      visible: !startDormant,
       sleeping: false,
-      state: 'idle',
+      startDormant,
+      triggered: !startDormant,
+      triggerGroup: spawn.triggerGroup || null,
+      emergeProgress: startDormant ? 0 : 1,
+      state: startDormant ? 'dormant' : 'idle',
       stateTimer: 0,
       stateDuration: 0,
       strafeDir: idx % 2 === 0 ? 1 : -1,
@@ -98,11 +105,54 @@ export function createEnemiesState(config) {
   });
 }
 
+export function triggerDormantEnemies(enemies, groupId, config) {
+  const emergeDurSec = (config.enemies.emergeDurationMs ?? 1000) / 1000;
+  const awakened = [];
+
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.state !== 'dormant') continue;
+    if (groupId && e.triggerGroup !== groupId) continue;
+
+    e.x = e.spawnX;
+    e.z = e.spawnZ;
+    e.hp = e.maxHp;
+    e.hasTakenDamage = false;
+    e.alive = true;
+    e.visible = true;
+    e.sleeping = false;
+    e.triggered = true;
+    e.hasAttackToken = false;
+    e.state = 'emerging';
+    e.stateTimer = 0;
+    e.stateDuration = emergeDurSec;
+    e.emergeProgress = 0;
+    e.kbVx = 0;
+    e.kbVz = 0;
+    e.moveSpeedNow = 0;
+    awakened.push(e);
+  }
+
+  return awakened;
+}
+
 export function resetEnemiesOnPlayerRespawn(enemies, config) {
   const respawnDead = config.combat.death.respawnEnemiesOnPlayerDeath;
 
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
+    if (e.startDormant && !e.triggered) {
+      e.alive = false;
+      e.visible = false;
+      e.sleeping = false;
+      e.hasAttackToken = false;
+      e.emergeProgress = 0;
+      e.state = 'dormant';
+      e.kbVx = 0;
+      e.kbVz = 0;
+      continue;
+    }
+
     const wasDeadOrDying = !e.alive || e.state === 'dying' || e.state === 'dead';
 
     if (wasDeadOrDying && !respawnDead) {
@@ -124,6 +174,7 @@ export function resetEnemiesOnPlayerRespawn(enemies, config) {
     e.alive = true;
     e.visible = true;
     e.sleeping = false;
+    e.emergeProgress = 1;
     e.state = 'idle';
     e.stateTimer = 0;
     e.stateDuration = 0;
@@ -146,7 +197,7 @@ export function resetEnemiesOnPlayerRespawn(enemies, config) {
 }
 
 export function damageEnemy(enemy, { damage, attackType, dirX, dirZ, config }) {
-  if (!enemy.alive) {
+  if (!enemy.alive || enemy.state === 'dormant' || enemy.state === 'emerging') {
     return {
       actualDamage: 0,
       defeated: false,
@@ -381,13 +432,13 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
 
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    if (e.state === 'dead') continue;
+    if (e.state === 'dead' || e.state === 'dormant') continue;
 
     const dxP = char.x - e.x;
     const dzP = char.z - e.z;
     const distSq = dxP * dxP + dzP * dzP;
 
-    if (e.state !== 'dying' && distSq > sleepDistSq) {
+    if (e.state !== 'dying' && e.state !== 'emerging' && distSq > sleepDistSq) {
       if (!e.sleeping) {
         e.sleeping = true;
         e.hasAttackToken = false;
@@ -406,7 +457,7 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
 
     _awakeAliveList.push(e);
 
-    if (!playerAlive) {
+    if (!playerAlive || e.state === 'emerging') {
       e.hasAttackToken = false;
       continue;
     }
@@ -447,7 +498,7 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
   // 2) Uyanık düşmanların yapay zekası
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    if (e.state === 'dead' || e.sleeping) continue;
+    if (e.state === 'dead' || e.state === 'dormant' || e.sleeping) continue;
 
     const spec = e.spec;
 
@@ -503,7 +554,16 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
 
     const outOfLeash = !playerAlive || distFromHome > spec.leashRange || distToPlayer > spec.leashRange;
 
-    if (e.state === 'idle') {
+    if (e.state === 'emerging') {
+      e.hasAttackToken = false;
+      e.stateTimer += simDt;
+      e.emergeProgress = clamp(e.stateTimer / Math.max(e.stateDuration, 1e-4), 0, 1);
+      turnToward(e, toPlayerYaw, 6, simDt);
+      if (e.stateTimer >= e.stateDuration) {
+        e.emergeProgress = 1;
+        enterState(e, 'alert', 0.2);
+      }
+    } else if (e.state === 'idle') {
       if (playerAlive && distToPlayer <= spec.detectRange && distFromHome <= spec.leashRange) {
         enterState(e, 'alert', spec.alertDurationMs / 1000);
       }

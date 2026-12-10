@@ -3,14 +3,20 @@ import {
   damageEnemy,
   resetEnemiesOnPlayerRespawn,
   stepEnemies,
+  triggerDormantEnemies,
 } from './enemyLogic.js';
+import {
+  createInteractablesState,
+  findNearestInteractable,
+  performInteraction,
+} from './interactionLogic.js';
 import {
   clampEntityToBounds,
   normalizeAngleDelta,
   resolveCircleAabbCollisions,
 } from './worldLogic.js';
 
-// Saf dövüş, oyuncu canı, ölüm/yeniden doğma ve kontrol noktası mantığı (DOM / Three.js bağımsız).
+// Saf dövüş, oyuncu canı, silah durumu, etkileşim, ölüm/doğma ve kontrol noktası mantığı (DOM / Three.js bağımsız).
 
 function clamp(v, min, max) {
   return v < min ? min : (v > max ? max : v);
@@ -46,17 +52,36 @@ function createCheckpoints(config) {
     id: cp.id,
     x: cp.x,
     z: cp.z,
+    spawnX: cp.spawnX ?? cp.x,
+    spawnZ: cp.spawnZ ?? cp.z,
     label: cp.label,
-    activated: false,
+    activated: Boolean(cp.initialActive),
   }));
 }
 
 export function createCombatState(config) {
   const maxHp = config.combat.playerHealth.maxHp;
+  const checkpoints = createCheckpoints(config);
+  const initialCp = checkpoints.find((c) => c.activated);
+  const activeCheckpoint = initialCp
+    ? {
+        id: initialCp.id,
+        x: initialCp.spawnX,
+        z: initialCp.spawnZ,
+        label: initialCp.label,
+      }
+    : {
+        id: 'origin',
+        x: config.character.spawnX,
+        z: config.character.spawnZ,
+        label: 'Başlangıç',
+      };
+
   return {
     player: {
       hp: maxHp,
       maxHp,
+      hasWeapon: config.combat.playerStartsArmed !== false,
       hitFlashTimer: 0,
       kbVx: 0,
       kbVz: 0,
@@ -64,13 +89,10 @@ export function createCombatState(config) {
       deathTimer: 0,
       respawnFadeInTimer: 0,
     },
-    checkpoints: createCheckpoints(config),
-    activeCheckpoint: {
-      id: 'origin',
-      x: config.character.spawnX,
-      z: config.character.spawnZ,
-      label: 'Başlangıç',
-    },
+    checkpoints,
+    activeCheckpoint,
+    interactables: createInteractablesState(config.level),
+    nearestInteractableId: null,
     stamina: {
       current: config.combat.stamina.max,
       max: config.combat.stamina.max,
@@ -123,6 +145,10 @@ export function createCombatState(config) {
   };
 }
 
+export function tryInteract(combatState, worldState, config) {
+  return performInteraction(combatState, worldState, config, triggerDormantEnemies);
+}
+
 export function getLockedEnemy(combatState) {
   const id = combatState.lockOn?.targetId;
   if (!id) return null;
@@ -130,7 +156,7 @@ export function getLockedEnemy(combatState) {
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
     if (e.id === id) {
-      return e.alive && !e.sleeping ? e : null;
+      return e.alive && !e.sleeping && e.state !== 'dormant' && e.state !== 'emerging' ? e : null;
     }
   }
   return null;
@@ -147,7 +173,7 @@ export function findBestLockTarget(char, enemies, config, excludeId = null, cust
 
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    if (!e.alive || e.sleeping || e.id === excludeId) continue;
+    if (!e.alive || e.sleeping || e.state === 'dormant' || e.state === 'emerging' || e.id === excludeId) continue;
 
     const dx = e.x - char.x;
     const dz = e.z - char.z;
@@ -226,7 +252,7 @@ export function switchLockTarget(combatState, worldState, config) {
   const enemies = combatState.enemies;
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    if (!e.alive || e.sleeping || e.id === current.id) continue;
+    if (!e.alive || e.sleeping || e.state === 'dormant' || e.state === 'emerging' || e.id === current.id) continue;
 
     const dx = e.x - char.x;
     const dz = e.z - char.z;
@@ -263,6 +289,11 @@ export function queueCombatAction(combatState, actionType, config) {
   }
 
   if (combatState.player.dead) {
+    return false;
+  }
+
+  // Kılıç alınmadan saldırı ve ağır saldırı devre dışıdır (yuvarlanma her zaman çalışır)
+  if ((actionType === 'light' || actionType === 'heavy') && !combatState.player.hasWeapon) {
     return false;
   }
 
@@ -343,6 +374,7 @@ function getActionStaminaCost(type, config) {
 
 function tryStartAction(type, combatState, worldState, inputMove, config, events) {
   if (combatState.player.dead) return false;
+  if ((type === 'light' || type === 'heavy') && !combatState.player.hasWeapon) return false;
 
   const cost = getActionStaminaCost(type, config);
   if (combatState.stamina.current < cost) {
@@ -563,7 +595,7 @@ function evaluateArcHits(combatState, worldState, config, events) {
 
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    if (!e.alive || e.sleeping || act.hitTargetIds.has(e.id)) continue;
+    if (!e.alive || e.sleeping || e.state === 'dormant' || e.state === 'emerging' || act.hitTargetIds.has(e.id)) continue;
 
     const hitVec = isTargetInAttackArc(char, e, act.range, halfArcRad, fx, fz);
     if (!hitVec) continue;
@@ -715,8 +747,8 @@ function checkCheckpoints(combatState, worldState, config, events) {
       }
       combatState.activeCheckpoint = {
         id: cp.id,
-        x: cp.x,
-        z: cp.z,
+        x: cp.spawnX ?? cp.x,
+        z: cp.spawnZ ?? cp.z,
         label: cp.label,
       };
       events.push({ type: 'checkpointActivated', checkpointId: cp.id, label: cp.label });
@@ -782,6 +814,17 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
   p.respawnFadeInTimer = Math.max(0, p.respawnFadeInTimer - rawDt);
   combatState.stamina.lowFlashTimer = Math.max(0, combatState.stamina.lowFlashTimer - rawDt);
 
+  // Etkileşim nesneleri (sandık açılma animasyonu ve yakındaki etkileşim kontrolü)
+  for (let i = 0; i < combatState.interactables.length; i++) {
+    const it = combatState.interactables[i];
+    if (it.opened && it.openProgress < 1) {
+      it.openProgress = Math.min(1, it.openProgress + rawDt * 4.5);
+    }
+  }
+  combatState.nearestInteractableId = p.dead
+    ? null
+    : (findNearestInteractable(worldState.character, combatState.interactables)?.id ?? null);
+
   // Vuruş duraksaması (hit stop)
   let simDt = rawDt;
   if (combatState.hitStopTimer > 0) {
@@ -791,6 +834,7 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
 
   // Oyuncu ölü ise yere yıkılma + 1 sn kararma + kontrol noktasında yeniden doğma
   if (p.dead) {
+    combatState.nearestInteractableId = null;
     p.deathTimer += rawDt;
 
     if (simDt > 0) {

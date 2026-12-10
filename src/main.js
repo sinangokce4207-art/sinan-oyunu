@@ -7,6 +7,7 @@ import {
   stepCombat,
   switchLockTarget,
   toggleLockOn,
+  tryInteract,
 } from './game/combatLogic.js';
 import { createWorldState, stepWorld } from './game/worldLogic.js';
 import { createInputManager } from './input/inputManager.js';
@@ -16,6 +17,7 @@ import {
   projectWorldToScreen,
 } from './render/sceneRenderer.js';
 import { createHud } from './ui/hud.js';
+import { createMapOverlay } from './ui/mapOverlay.js';
 
 function bootstrap() {
   const canvas = document.getElementById('game-canvas');
@@ -29,6 +31,12 @@ function bootstrap() {
 
   const cameraController = createCameraController(CONFIG, viewWidth / viewHeight);
   const sceneRenderer = createSceneRenderer(canvas, CONFIG, worldState, combatState);
+
+  const mapOverlay = createMapOverlay({
+    canvas: document.getElementById('debug-map-canvas'),
+    panel: document.getElementById('debug-map-panel'),
+    config: CONFIG,
+  });
 
   let hud = null;
 
@@ -44,6 +52,12 @@ function bootstrap() {
     return debugMode;
   }
 
+  function handleToggleMap() {
+    const next = mapOverlay.setVisible(!mapOverlay.isVisible());
+    hud?.setMapMode(next);
+    return next;
+  }
+
   function handleUserGesture() {
     soundEngine.unlock();
   }
@@ -51,6 +65,35 @@ function bootstrap() {
   function handleCombatAction(actionType) {
     soundEngine.unlock();
     queueCombatAction(combatState, actionType, CONFIG);
+  }
+
+  function handleInteract() {
+    soundEngine.unlock();
+    const res = tryInteract(combatState, worldState, CONFIG);
+    if (!res) return null;
+
+    if (res.sound === 'pickup') soundEngine.playPickup();
+    else if (res.sound === 'chest') soundEngine.playChestOpen();
+    else soundEngine.playInteract();
+
+    if (res.toast) {
+      hud?.showToast(res.toast, res.toastVariant || 'interact', 1.8);
+    }
+
+    if (res.spawnedEnemies && res.spawnedEnemies.length > 0) {
+      soundEngine.playAmbushRise();
+      for (let i = 0; i < res.spawnedEnemies.length; i++) {
+        const sk = res.spawnedEnemies[i];
+        sceneRenderer.vfx.spawnDefeatBurst({
+          x: sk.x,
+          y: 2,
+          z: sk.z,
+          isEnemy: true,
+        });
+      }
+    }
+
+    return res;
   }
 
   function handleToggleLockOn() {
@@ -79,9 +122,12 @@ function bootstrap() {
     config: CONFIG,
     initialAngleDeg: cameraController.getState().targetAngleDeg,
     initialDebugMode: debugMode,
+    initialMapVisible: mapOverlay.isVisible(),
     onToggleCameraAngle: handleToggleCameraAngle,
     onToggleDebug: handleToggleDebug,
+    onToggleMap: handleToggleMap,
     onCombatAction: handleCombatAction,
+    onInteract: handleInteract,
     onToggleLockOn: handleToggleLockOn,
     onSwitchLockTarget: handleSwitchLockTarget,
     onUserGesture: handleUserGesture,
@@ -92,8 +138,10 @@ function bootstrap() {
     config: CONFIG,
     onToggleCameraAngle: handleToggleCameraAngle,
     onToggleDebug: handleToggleDebug,
+    onToggleMap: handleToggleMap,
     onZoomDelta: (delta) => cameraController.adjustZoom(delta),
     onCombatAction: handleCombatAction,
+    onInteract: handleInteract,
     onToggleLockOn: handleToggleLockOn,
     onSwitchLockTarget: handleSwitchLockTarget,
     onUserGesture: handleUserGesture,
@@ -125,6 +173,8 @@ function bootstrap() {
       const fpsInfo = hud.getFpsState();
       return {
         debugMode,
+        mapVisible: mapOverlay.isVisible(),
+        occludedCount: sceneRenderer.getOccludedCount(),
         character: {
           x: worldState.character.x,
           z: worldState.character.z,
@@ -136,6 +186,7 @@ function bootstrap() {
         player: {
           hp: combatState.player.hp,
           maxHp: combatState.player.maxHp,
+          hasWeapon: combatState.player.hasWeapon,
           dead: combatState.player.dead,
           activeCheckpoint: combatState.activeCheckpoint,
         },
@@ -143,6 +194,7 @@ function bootstrap() {
         world: {
           width: CONFIG.world.width,
           depth: CONFIG.world.depth,
+          playableBounds: worldState.playableBounds,
           colliderCount: worldState.colliders.length,
         },
         combat: {
@@ -156,6 +208,15 @@ function bootstrap() {
         lockOn: {
           targetId: combatState.lockOn.targetId,
         },
+        nearestInteractableId: combatState.nearestInteractableId,
+        interactables: combatState.interactables.map((it) => ({
+          id: it.id,
+          type: it.type,
+          x: it.x,
+          z: it.z,
+          consumed: it.consumed,
+          opened: it.opened,
+        })),
         dummies: combatState.dummies.map((d) => ({
           id: d.id,
           x: d.x,
@@ -177,6 +238,7 @@ function bootstrap() {
           shieldBroken: e.shieldBroken,
           hasAttackToken: e.hasAttackToken,
           comboHitIndex: e.comboHitIndex,
+          emergeProgress: e.emergeProgress,
           state: e.state,
           hasTakenDamage: e.hasTakenDamage,
         })),
@@ -195,10 +257,11 @@ function bootstrap() {
     const rawDt = Math.min(Math.max((nowMs - lastTimeMs) / 1000, 0), 0.05);
     lastTimeMs = nowMs;
 
-    // Sol fare tuşu veya Saldırı dokunmatik butonu basılı tutulduğu sürece hafif saldırıya devam et
+    // Kılıç alındıysa ve saldırı butonu/sol tık basılıysa hafif saldırıya devam et
     const lightHeld = input.isLightAttackHeld() || hud.isLightButtonHeld();
     if (
       lightHeld &&
+      combatState.player.hasWeapon &&
       !combatState.player.dead &&
       combatState.action.type !== 'roll' &&
       !combatState.bufferedAction &&
@@ -374,8 +437,11 @@ function bootstrap() {
       viewWidth,
       viewHeight,
       rawDt,
-      combatState.lockOn.targetId
+      combatState.lockOn.targetId,
+      combatState.interactables,
+      combatState.nearestInteractableId
     );
+    mapOverlay.render(worldState, combatState);
 
     requestAnimationFrame(frame);
   }

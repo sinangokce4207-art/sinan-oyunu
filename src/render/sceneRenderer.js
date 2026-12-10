@@ -3,6 +3,7 @@ import { createCharacterVisual } from './characterVisual.js';
 import { createCheckpointVisuals } from './checkpointVisual.js';
 import { createDummyVisuals } from './dummyVisual.js';
 import { createEnemyVisuals } from './enemyVisual.js';
+import { createLevelVisual } from './levelVisual.js';
 import { createVfxManager } from './vfxManager.js';
 
 // Sahne kurulumu: tek bir düzlem üzerinde shader tabanlı anti-aliased 100/1000 ızgarası,
@@ -215,11 +216,21 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
   const groundMesh = createGroundMesh(config);
   scene.add(groundMesh);
 
-  // Engeller ve mesafe referans kutuları
-  const { group: colliderGroup, disposables: colliderDisposables } = createColliderMeshes(
-    worldState.colliders
-  );
-  scene.add(colliderGroup);
+  // Engeller, seviye blokları veya eski test kutuları
+  const levelVisual = config.level
+    ? createLevelVisual(config, combatState?.interactables || [])
+    : null;
+  let colliderGroup = null;
+  let colliderDisposables = [];
+
+  if (levelVisual) {
+    scene.add(levelVisual.group);
+  } else {
+    const legacy = createColliderMeshes(worldState.colliders);
+    colliderGroup = legacy.group;
+    colliderDisposables = legacy.disposables;
+    scene.add(colliderGroup);
+  }
 
   // Kontrol noktaları
   const checkpointVisuals = combatState ? createCheckpointVisuals(config, combatState.checkpoints) : null;
@@ -229,13 +240,15 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
   }
 
   // Test kuklaları
-  const dummyVisuals = combatState ? createDummyVisuals(config, combatState.dummies) : null;
+  const dummyVisuals = combatState && combatState.dummies.length > 0
+    ? createDummyVisuals(config, combatState.dummies)
+    : null;
   if (dummyVisuals) {
     scene.add(dummyVisuals.group);
     dummyVisuals.sync(combatState.dummies);
   }
 
-  // Düşmanlar (İskeletler)
+  // Düşmanlar
   const enemyVisuals = combatState ? createEnemyVisuals(config, combatState.enemies) : null;
   if (enemyVisuals) {
     scene.add(enemyVisuals.group);
@@ -260,6 +273,9 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
 
   function render(camera, characterState, currentCombatState = combatState, debugMode = false, simDt = 0.016, rawDt = 0.016) {
     characterVisual.sync(characterState, currentCombatState, simDt);
+    if (levelVisual) {
+      levelVisual.sync(camera.position, characterState, currentCombatState?.interactables || [], rawDt);
+    }
     if (dummyVisuals && currentCombatState) {
       dummyVisuals.sync(currentCombatState.dummies);
     }
@@ -285,8 +301,13 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
     renderer.render(scene, camera);
   }
 
+  function getOccludedCount() {
+    return levelVisual ? levelVisual.getOccludedCount() : 0;
+  }
+
   function dispose() {
     characterVisual.dispose();
+    levelVisual?.dispose();
     checkpointVisuals?.dispose();
     dummyVisuals?.dispose();
     enemyVisuals?.dispose();
@@ -301,6 +322,7 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
 
   return {
     vfx,
+    getOccludedCount,
     resize,
     render,
     dispose,

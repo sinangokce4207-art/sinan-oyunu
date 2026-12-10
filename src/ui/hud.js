@@ -14,9 +14,12 @@ export function createHud({
   config,
   initialAngleDeg,
   initialDebugMode = false,
+  initialMapVisible = false,
   onToggleCameraAngle,
   onToggleDebug,
+  onToggleMap,
   onCombatAction,
+  onInteract,
   onToggleLockOn,
   onSwitchLockTarget,
   onUserGesture,
@@ -26,6 +29,7 @@ export function createHud({
   const fpsBtn = document.getElementById('btn-fps-toggle');
   const fpsValueEl = document.getElementById('fps-value');
   const debugBtn = document.getElementById('btn-debug-toggle');
+  const mapBtn = document.getElementById('btn-map-toggle');
 
   const hpWrap = document.getElementById('hp-wrap');
   const hpValueEl = document.getElementById('hp-value');
@@ -48,6 +52,7 @@ export function createHud({
   const lightBtn = document.getElementById('btn-attack-light');
   const heavyBtn = document.getElementById('btn-attack-heavy');
   const rollBtn = document.getElementById('btn-roll');
+  const interactBtn = document.getElementById('btn-interact');
   const lockBtn = document.getElementById('btn-lock-on');
   const switchBtn = document.getElementById('btn-lock-switch');
 
@@ -61,6 +66,11 @@ export function createHud({
   lockReticle.appendChild(lockDiamond);
   lockReticle.appendChild(lockTag);
   worldOverlay.appendChild(lockReticle);
+
+  const interactPrompt = document.createElement('div');
+  interactPrompt.className = 'interact-prompt';
+  interactPrompt.style.display = 'none';
+  worldOverlay.appendChild(interactPrompt);
 
   joystickLayer.style.setProperty('--joy-radius', `${config.controls.joystickMaxRadius}px`);
 
@@ -95,7 +105,8 @@ export function createHud({
     event.stopPropagation();
   }
 
-  for (const el of [angleBtn, fpsBtn, debugBtn]) {
+  for (const el of [angleBtn, fpsBtn, debugBtn, mapBtn]) {
+    if (!el) continue;
     el.addEventListener('pointerdown', (e) => {
       blockCanvasTouch(e);
       onUserGesture?.();
@@ -177,6 +188,7 @@ export function createHud({
   bindCombatButton(lightBtn, 'light');
   bindCombatButton(heavyBtn, 'heavy');
   bindCombatButton(rollBtn, 'roll');
+  bindActionTapButton(interactBtn, onInteract);
   bindActionTapButton(lockBtn, onToggleLockOn);
   bindActionTapButton(switchBtn, onSwitchLockTarget);
 
@@ -188,6 +200,13 @@ export function createHud({
     const active = Boolean(enabled);
     debugBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
     debugBtn.classList.toggle('is-active', active);
+  }
+
+  function setMapMode(enabled) {
+    if (!mapBtn) return;
+    const active = Boolean(enabled);
+    mapBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    mapBtn.classList.toggle('is-active', active);
   }
 
   function applyFpsVisibility() {
@@ -217,6 +236,16 @@ export function createHud({
       setDebugMode(nextState);
     }
   });
+
+  if (mapBtn) {
+    mapBtn.addEventListener('click', () => {
+      mapBtn.blur();
+      const nextState = onToggleMap?.();
+      if (typeof nextState === 'boolean') {
+        setMapMode(nextState);
+      }
+    });
+  }
 
   function updateFps(nowMs) {
     frameCount += 1;
@@ -309,12 +338,18 @@ export function createHud({
 
     const isRolling = combatState.action.type === 'roll';
     const isDead = combatState.player.dead;
+    const isUnarmed = !combatState.player.hasWeapon;
+    if (isUnarmed) lightButtonHeld = false;
+
+    lightBtn.classList.toggle('is-unarmed-hidden', isUnarmed);
+    heavyBtn.classList.toggle('is-unarmed-hidden', isUnarmed);
+
     lightBtn.classList.toggle('is-insufficient', staminaState.current < cfg.combat.light.staminaCost);
     heavyBtn.classList.toggle('is-insufficient', staminaState.current < cfg.combat.heavy.staminaCost);
     rollBtn.classList.toggle('is-insufficient', staminaState.current < cfg.combat.roll.staminaCost);
 
-    lightBtn.classList.toggle('is-locked', isRolling || isDead);
-    heavyBtn.classList.toggle('is-locked', isRolling || isDead);
+    lightBtn.classList.toggle('is-locked', isRolling || isDead || isUnarmed);
+    heavyBtn.classList.toggle('is-locked', isRolling || isDead || isUnarmed);
     rollBtn.classList.toggle('is-locked', isRolling || isDead);
   }
 
@@ -396,7 +431,18 @@ export function createHud({
 
   const _projOut = { x: 0, y: 0, visible: false };
 
-  function updateWorldOverlay(dummies, enemies, debugMode, projectFn, viewW, viewH, rawDt, lockedEnemyId = null) {
+  function updateWorldOverlay(
+    dummies,
+    enemies,
+    debugMode,
+    projectFn,
+    viewW,
+    viewH,
+    rawDt,
+    lockedEnemyId = null,
+    interactables = [],
+    nearestInteractableId = null
+  ) {
     // 1. Test kuklaları can barları
     for (let i = 0; i < dummies.length; i++) {
       const d = dummies[i];
@@ -434,12 +480,12 @@ export function createHud({
       const bar = ensureEnemyBar(i);
       const dbgLabel = ensureEnemyDebugLabel(i);
 
-      if (lockedEnemyId && e.id === lockedEnemyId && e.alive && !e.sleeping) {
+      if (lockedEnemyId && e.id === lockedEnemyId && e.alive && !e.sleeping && e.state !== 'dormant') {
         lockedEnemy = e;
       }
 
-      const showBar = !e.sleeping && e.alive && e.hasTakenDamage && e.hp < e.maxHp;
-      const showDbg = Boolean(debugMode && (e.alive || e.state === 'dying'));
+      const showBar = !e.sleeping && e.alive && e.state !== 'dormant' && e.state !== 'emerging' && e.hasTakenDamage && e.hp < e.maxHp;
+      const showDbg = Boolean(debugMode && (e.alive || e.state === 'dying') && e.state !== 'dormant');
 
       if (!showBar && !showDbg) {
         bar.root.style.display = 'none';
@@ -514,6 +560,37 @@ export function createHud({
       lockReticle.style.display = 'none';
     }
 
+    // Yakındaki etkileşim nesnesi: sağ alt Etkileşim butonu + nesne üstü ipucu
+    let nearestItem = null;
+    if (nearestInteractableId) {
+      for (let i = 0; i < interactables.length; i++) {
+        if (interactables[i].id === nearestInteractableId && !interactables[i].consumed) {
+          nearestItem = interactables[i];
+          break;
+        }
+      }
+    }
+
+    if (interactBtn) {
+      interactBtn.classList.toggle('is-hidden', !nearestItem);
+    }
+
+    if (nearestItem) {
+      projectFn(nearestItem.x, nearestItem.promptY, nearestItem.z, _projOut);
+      if (_projOut.visible) {
+        const tip = `E · ${nearestItem.label}`;
+        if (interactPrompt.textContent !== tip) {
+          interactPrompt.textContent = tip;
+        }
+        interactPrompt.style.display = 'block';
+        interactPrompt.style.transform = `translate3d(${_projOut.x.toFixed(1)}px, ${_projOut.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      } else {
+        interactPrompt.style.display = 'none';
+      }
+    } else {
+      interactPrompt.style.display = 'none';
+    }
+
     // 3. Uçan hasar sayıları
     for (let i = 0; i < damageFloatPool.length; i++) {
       const f = damageFloatPool[i];
@@ -548,7 +625,7 @@ export function createHud({
   function showToast(text, variant = 'checkpoint', durationSec = 1.4) {
     if (!statusToast) return;
     statusToast.textContent = text;
-    statusToast.classList.remove('is-evade', 'is-checkpoint', 'is-shield-break', 'is-lock');
+    statusToast.classList.remove('is-evade', 'is-checkpoint', 'is-shield-break', 'is-lock', 'is-pickup', 'is-interact');
     if (variant) statusToast.classList.add(`is-${variant}`);
     statusToast.classList.add('is-visible');
     toastTimer = durationSec;
@@ -586,11 +663,13 @@ export function createHud({
 
   setCameraAngle(initialAngleDeg);
   setDebugMode(initialDebugMode);
+  setMapMode(initialMapVisible);
   applyFpsVisibility();
 
   return {
     setCameraAngle,
     setDebugMode,
+    setMapMode,
     updateFps,
     updateJoystick,
     updatePlayerHealth,

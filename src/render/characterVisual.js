@@ -479,6 +479,7 @@ export function createCharacterVisual(config) {
 
     const player = combatState?.player;
     const act = combatState?.action;
+    handSwordPivot.visible = combatState ? Boolean(player?.hasWeapon) : true;
 
     // Ölüm animasyonu: yere yıkılma
     if (player && player.dead) {
@@ -619,9 +620,15 @@ export function createCharacterVisual(config) {
       torsoPivot.position.y = 10.3 + strideBob;
       torsoPivot.rotation.set((moveMag > 0.05 ? 0.14 : 0.02) + breath, 0, 0);
 
+      const isArmed = combatState ? Boolean(combatState.player?.hasWeapon) : true;
       leftArmPivot.rotation.set(-swingLeg * 0.78, 0, 0.15);
-      rightArmPivot.rotation.set(idleArmPitch + swingLeg * 0.38, idleArmYaw, idleArmRoll);
+      if (isArmed) {
+        rightArmPivot.rotation.set(idleArmPitch + swingLeg * 0.38, idleArmYaw, idleArmRoll);
+      } else {
+        rightArmPivot.rotation.set(swingLeg * 0.78, 0, -0.15);
+      }
       handSwordPivot.rotation.set(idleSwordPitch, 0, 0);
+      handSwordPivot.visible = isArmed;
 
       bladeMat.emissive.setHex(0x1e2430);
       bladeMat.emissiveIntensity = 0.35;

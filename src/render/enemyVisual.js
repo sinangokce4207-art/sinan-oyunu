@@ -500,9 +500,9 @@ export function createEnemyVisuals(config, enemies) {
       const entry = entries[i];
       if (!entry) continue;
 
-      entry.root.visible = e.visible;
-      entry.leashLoop.visible = Boolean(debugMode && e.alive && !e.sleeping);
-      if (!e.visible) {
+      entry.root.visible = e.visible && e.state !== 'dormant';
+      entry.leashLoop.visible = Boolean(debugMode && e.alive && !e.sleeping && e.state !== 'emerging');
+      if (!entry.root.visible) {
         entry.detectLoop.visible = false;
         continue;
       }
@@ -531,7 +531,31 @@ export function createEnemyVisuals(config, enemies) {
 
       entry.root.position.set(e.x, 0, e.z);
       entry.root.rotation.y = e.yaw;
-      entry.detectLoop.visible = Boolean(debugMode && e.alive);
+      entry.detectLoop.visible = Boolean(debugMode && e.alive && e.state !== 'emerging');
+
+      // 1 saniyelik yerden doğma (emerging) animasyonu
+      if (e.state === 'emerging') {
+        const t = clamp(e.emergeProgress ?? 0, 0, 1);
+        const ease = 1 - Math.pow(1 - t, 2.2);
+        const depth = (1 - ease) * e.spec.height;
+        const rumbleTilt = Math.sin(t * Math.PI * 6) * (1 - t) * 0.16;
+
+        entry.pivot.position.y = -depth;
+        entry.pivot.rotation.set(rumbleTilt * 0.7, 0, rumbleTilt);
+        entry.weaponPivot.rotation.set(-0.35 * (1 - ease), -0.55, 0);
+        entry.warnFrameMesh.visible = false;
+        entry.warnFillMesh.visible = false;
+        entry.warnRimLine.visible = false;
+        entry.shadowMesh.visible = t > 0.2;
+
+        const glow = (1 - t) * 0.75;
+        for (const mat of entry.materials) {
+          mat.emissive.setHex(0xd8a454);
+          mat.emissiveIntensity = glow;
+          mat.opacity = 0.25 + ease * 0.75;
+        }
+        continue;
+      }
 
       // Kalkan görünürlüğü ve blok tepkisi (Asker)
       if (entry.shieldPivot) {

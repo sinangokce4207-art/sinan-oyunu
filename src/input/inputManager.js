@@ -10,8 +10,10 @@ export function createInputManager({
   config,
   onToggleCameraAngle,
   onToggleDebug,
+  onToggleMap,
   onZoomDelta,
   onCombatAction,
+  onInteract,
   onToggleLockOn,
   onSwitchLockTarget,
   onUserGesture,
@@ -255,8 +257,21 @@ export function createInputManager({
       return;
     }
 
+    if (code === 'F2' || event.key === 'F2') {
+      event.preventDefault();
+      if (!event.repeat) {
+        onToggleMap?.();
+      }
+      return;
+    }
+
     if (code === 'KeyC' && !event.repeat) {
       onToggleCameraAngle?.();
+      return;
+    }
+
+    if (code === 'KeyE' && !event.repeat) {
+      onInteract?.();
       return;
     }
 
@@ -273,7 +288,7 @@ export function createInputManager({
       return;
     }
 
-    if (code === 'KeyE' && !event.repeat) {
+    if (code === 'KeyR' && !event.repeat) {
       onSwitchLockTarget?.();
       return;
     }

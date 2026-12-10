@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sinan-stage3b-v1';
+const CACHE_NAME = 'sinan-stage4a-v1';
 
 const PRECACHE_ASSETS = [
   './',
@@ -17,6 +17,8 @@ const PRECACHE_ASSETS = [
   './src/game/combatLogic.js',
   './src/game/enemyLogic.js',
   './src/game/enemyTypes.js',
+  './src/game/interactionLogic.js',
+  './src/game/levelData.js',
   './src/game/worldLogic.js',
   './src/input/inputManager.js',
   './src/render/cameraController.js',
@@ -24,9 +26,11 @@ const PRECACHE_ASSETS = [
   './src/render/checkpointVisual.js',
   './src/render/dummyVisual.js',
   './src/render/enemyVisual.js',
+  './src/render/levelVisual.js',
   './src/render/sceneRenderer.js',
   './src/render/vfxManager.js',
   './src/ui/hud.js',
+  './src/ui/mapOverlay.js',
 ];
 
 self.addEventListener('install', (event) => {

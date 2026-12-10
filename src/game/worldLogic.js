@@ -36,7 +36,24 @@ function makeBoxCollider({ x, z, width, height, depth, kind, color, label }) {
 export function createWorldState(config) {
   const colliders = [];
 
-  for (const obs of config.obstacles) {
+  if (config.level?.colliders) {
+    for (const box of config.level.colliders) {
+      if (box.collidable === false) continue;
+      colliders.push(
+        makeBoxCollider({
+          x: box.x,
+          z: box.z,
+          width: box.width,
+          height: box.height,
+          depth: box.depth,
+          kind: box.kind || 'obstacle',
+          color: box.color ?? config.renderer.obstacleColor,
+        })
+      );
+    }
+  }
+
+  for (const obs of config.obstacles || []) {
     colliders.push(
       makeBoxCollider({
         x: obs.x,
@@ -50,7 +67,7 @@ export function createWorldState(config) {
     );
   }
 
-  for (const tier of config.landmarks) {
+  for (const tier of config.landmarks || []) {
     const [width, height, depth] = tier.size;
     for (const [dx, dz] of tier.directions) {
       colliders.push(
@@ -71,16 +88,24 @@ export function createWorldState(config) {
   const radius = config.character.radius;
   const worldHalfW = config.world.width * 0.5;
   const worldHalfD = config.world.depth * 0.5;
+  const pb = config.world.playableBounds || {
+    minX: -worldHalfW,
+    maxX: worldHalfW,
+    minZ: -worldHalfD,
+    maxZ: worldHalfD,
+  };
+
   const bounds = {
-    minX: -worldHalfW + radius,
-    maxX: worldHalfW - radius,
-    minZ: -worldHalfD + radius,
-    maxZ: worldHalfD - radius,
+    minX: pb.minX + radius,
+    maxX: pb.maxX - radius,
+    minZ: pb.minZ + radius,
+    maxZ: pb.maxZ - radius,
   };
 
   return {
     worldHalfW,
     worldHalfD,
+    playableBounds: pb,
     bounds,
     colliders,
     character: {
@@ -99,10 +124,11 @@ export function createWorldState(config) {
 
 export function clampEntityToBounds(entity, worldState) {
   const r = entity.radius || 0;
-  const minX = -worldState.worldHalfW + r;
-  const maxX = worldState.worldHalfW - r;
-  const minZ = -worldState.worldHalfD + r;
-  const maxZ = worldState.worldHalfD - r;
+  const pb = worldState.playableBounds;
+  const minX = (pb ? pb.minX : -worldState.worldHalfW) + r;
+  const maxX = (pb ? pb.maxX : worldState.worldHalfW) - r;
+  const minZ = (pb ? pb.minZ : -worldState.worldHalfD) + r;
+  const maxZ = (pb ? pb.maxZ : worldState.worldHalfD) - r;
   entity.x = clamp(entity.x, minX, maxX);
   entity.z = clamp(entity.z, minZ, maxZ);
 }
