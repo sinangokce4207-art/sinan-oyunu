@@ -179,8 +179,21 @@ function bootstrap() {
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloading = false;
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController && !reloading) {
+          reloading = true;
+          window.location.reload();
+        }
+      });
+
       navigator.serviceWorker
         .register('./sw.js', { scope: './', updateViaCache: 'none' })
+        .then((reg) => {
+          reg.update().catch(() => {});
+        })
         .catch((err) => {
           console.warn('Service Worker kaydı başarısız:', err);
         });

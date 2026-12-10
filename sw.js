@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sinan-stage2-v1';
+const CACHE_NAME = 'sinan-stage2-v2';
 
 const PRECACHE_ASSETS = [
   './',
@@ -28,7 +28,18 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_ASSETS.map((asset) =>
+            fetch(new Request(asset, { cache: 'reload' })).then((response) => {
+              if (!response || !response.ok) {
+                throw new Error(`Önbellekleme başarısız: ${asset}`);
+              }
+              return cache.put(asset, response);
+            })
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -61,7 +72,7 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.endsWith('/sw.js')) return;
 
   // Ağır/statik dosyalar (Three.js, ikonlar) önbellek öncelikli;
-  // uygulama kodu ve HTML çevrimiçiyken güncel kalmak için ağ öncelikli, çevrimdışında önbellekten döner.
+  // uygulama kodu ve HTML çevrimiçiyken GitHub Pages 10 dk HTTP önbelleğine takılmadan ETag ile yenilenir.
   if (isStaticAsset(url.pathname)) {
     event.respondWith(
       caches.match(request, { ignoreSearch: true }).then((cached) => {
@@ -79,7 +90,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(request)
+    fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
           const copy = networkResponse.clone();
