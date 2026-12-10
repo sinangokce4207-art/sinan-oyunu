@@ -3,6 +3,8 @@ import { ENEMY_TYPES } from './game/enemyTypes.js';
 // Tüm oyun, dünya, karakter, kamera, kontrol, dövüş, düşman ve hata ayıklama ayarları tek merkezdedir.
 // Ölçek kuralı: 1 birim = 10 cm (10 birim = 1 metre).
 
+const ENEMY_GROUP_BASE_DISTANCE = 160; // Test grupları temel mesafesi (x, 2x, 4x)
+
 export const CONFIG = Object.freeze({
   world: Object.freeze({
     unitCm: 10,
@@ -126,7 +128,7 @@ export const CONFIG = Object.freeze({
     fpsSampleWindowMs: 250,
   }),
 
-  // Aşama 2 + Aşama 3A: Dövüş hissi, oyuncu canı, ölüm/doğma, stamina ve kuklalar
+  // Aşama 2 + 3A + 3B: Dövüş hissi, odaklanma, oyuncu canı, ölüm/doğma, stamina ve kuklalar
   combat: Object.freeze({
     playerHealth: Object.freeze({
       maxHp: 100,
@@ -158,6 +160,18 @@ export const CONFIG = Object.freeze({
       range: 25,              // Yardımcı nişan menzili (birim)
       coneAngleDeg: 60,       // Toplam koni açısı (±30°)
       turnStrength: 0.72,     // Hedefe yumuşak yönelme oranı (0..1)
+    }),
+
+    lockOn: Object.freeze({
+      maxRange: 210,            // Odaklanma başlatma mesafesi (birim)
+      breakRange: 270,          // Hedef bu mesafeyi aşarsa odak bozulur (birim)
+      autoSwitchOnKill: true,   // Odaklanan düşman ölünce yakındaki yeni düşmana geç
+      autoSwitchRange: 170,     // Ölüm sonrası otomatik geçiş menzili (birim)
+      facingWeight: 0.42,       // Karakterin baktığı yöne öncelik ağırlığı (0..1)
+      threatBonus: 0.18,        // Saldırıdaki/kovalayan düşmana öncelik bonusu
+      cameraLeadStrength: 0.18, // Kameranın hedefe doğru hafif kayma oranı
+      cameraMaxLead: 24,        // Kameranın hedefe en fazla kayma mesafesi (birim)
+      strafeFaceTarget: true,   // Odaklıyken hareket sırasında hedefe dönük kal
     }),
 
     light: Object.freeze({
@@ -245,17 +259,33 @@ export const CONFIG = Object.freeze({
     points: Object.freeze([
       Object.freeze({ id: 'cp-near-spawn', x: -28, z: 22,   label: 'Başlangıç Kampı' }),
       Object.freeze({ id: 'cp-north-camp', x: 0,   z: -210, label: 'Kuzey Kampı' }),
+      Object.freeze({ id: 'cp-east-camp',  x: 455, z: -36,  label: 'Doğu Kampı' }),
     ]),
   }),
 
-  // Düşman ayarları ve başlangıç yerleşimi (doğuş noktasının doğusunda yakında 3 iskelet)
+  // Düşman ayarları ve Aşama 3B test yerleşimi (x = 160 birim: x, 2x, 4x)
   enemies: Object.freeze({
     types: ENEMY_TYPES,
-    interruptWindupOnLightHit: true, // true: hafif vuruş hazırlıktaki düşmanı bozar
+    interruptWindupOnLightHit: true, // true: hafif vuruş (izin veren tiplerde) hazırlığı bozar
+    maxSimultaneousAttackers: 2,     // Aynı anda en fazla saldırabilecek düşman sayısı
+    waitOrbitMinDist: 30,            // Sıra bekleyen düşmanların en yakın mesafesi (birim)
+    waitOrbitMaxDist: 50,            // Sıra bekleyen düşmanların en uzak mesafesi (birim)
+    sleepDistance: 1500,             // Bu mesafeden uzak düşmanların YZ ve animasyonu durur
+    groupBaseDistance: ENEMY_GROUP_BASE_DISTANCE, // Test grupları temel mesafesi (x)
     spawns: Object.freeze([
-      Object.freeze({ id: 'skeleton-1', type: 'skeleton', x: 155, z: -15 }),
-      Object.freeze({ id: 'skeleton-2', type: 'skeleton', x: 188, z: -48 }),
-      Object.freeze({ id: 'skeleton-3', type: 'skeleton', x: 190, z: 18 }),
+      // x (~160 birim): 3 İskelet
+      Object.freeze({ id: 'skeleton-1', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE - 4,  z: -22 }),
+      Object.freeze({ id: 'skeleton-2', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE + 6,  z: 12 }),
+      Object.freeze({ id: 'skeleton-3', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE + 22, z: -5 }),
+      // 2x (~320 birim): 2 Zombi + 1 İskelet
+      Object.freeze({ id: 'zombie-1',   type: 'zombie',   x: ENEMY_GROUP_BASE_DISTANCE * 2 - 5,  z: -24 }),
+      Object.freeze({ id: 'zombie-2',   type: 'zombie',   x: ENEMY_GROUP_BASE_DISTANCE * 2 + 4,  z: 18 }),
+      Object.freeze({ id: 'skeleton-4', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE * 2 + 24, z: -3 }),
+      // 4x (~640 birim): 2 Asker + 2 İskelet
+      Object.freeze({ id: 'soldier-1',  type: 'soldier',  x: ENEMY_GROUP_BASE_DISTANCE * 4 - 12, z: -22 }),
+      Object.freeze({ id: 'soldier-2',  type: 'soldier',  x: ENEMY_GROUP_BASE_DISTANCE * 4 - 8,  z: 18 }),
+      Object.freeze({ id: 'skeleton-5', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE * 4 + 18, z: -16 }),
+      Object.freeze({ id: 'skeleton-6', type: 'skeleton', x: ENEMY_GROUP_BASE_DISTANCE * 4 + 20, z: 14 }),
     ]),
   }),
 

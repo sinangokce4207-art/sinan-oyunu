@@ -7,22 +7,30 @@ import {
 
 // Saf düşman yapay zekası (DOM ve Three.js bağımlılığı içermez):
 // Durumlar:
-//   idle -> alert -> chase -> windup -> attack -> recovery -> retreat -> chase
-//   Herhangi aktif durumdan takip sınırı aşılırsa veya oyuncu ölürse -> return (can doldurup başa döner)
+//   idle -> alert -> chase / wait -> windup -> attack (-> comboGap -> attack) -> recovery -> retreat -> chase
+//   Darbeyle bozulma / kalkan kırılması -> stagger -> chase
+//   Takip sınırı aşılırsa veya oyuncu ölürse -> return (can + kalkan yenilenip başa döner)
 //   Can 0 olunca -> dying (1 sn yıkılıp kaybolma) -> dead
 
 export const ENEMY_STATE_LABELS = Object.freeze({
   idle: 'Bekleme',
   alert: 'Fark etme',
   chase: 'Kovalama',
+  wait: 'Sıra bekliyor',
   windup: 'Saldırı hazırlığı',
   attack: 'Saldırı',
+  comboGap: 'Kombo arası',
   recovery: 'Toparlanma',
+  stagger: 'Sendeleme',
   retreat: 'Geri çekilme',
   return: 'Yerine dönüyor',
   dying: 'Ölüyor',
   dead: 'Öldü',
 });
+
+// Sıfır bellek tahsisli yardımcı diziler (30+ düşmanda 60 FPS için)
+const _awakeAliveList = [];
+const _tokenCandidates = [];
 
 function clamp(v, min, max) {
   return v < min ? min : (v > max ? max : v);
@@ -50,7 +58,7 @@ export function createEnemiesState(config) {
       spawnZ: spawn.z,
       x: spawn.x,
       z: spawn.z,
-      yaw: Math.PI * 0.02 * ((idx % 3) - 1), // Başlangıçta hafifçe güneye (+Z) bakar
+      yaw: Math.PI * 0.02 * ((idx % 3) - 1),
       radius: spec.radius,
       height: spec.height,
       hp: spec.maxHp,
@@ -58,11 +66,21 @@ export function createEnemiesState(config) {
       hasTakenDamage: false,
       alive: true,
       visible: true,
+      sleeping: false,
       state: 'idle',
       stateTimer: 0,
       stateDuration: 0,
       strafeDir: idx % 2 === 0 ? 1 : -1,
+      strafeFlipTimer: 2.0 + (idx % 4) * 0.45,
+      preferredOrbitFrac: ((idx * 37 + 13) % 100) / 100,
+      waitTimer: 0,
+      hasAttackToken: false,
+      comboHitIndex: 0,
+      comboGapProgress: 0,
       hasHitPlayer: false,
+      hasShield: Boolean(spec.hasShield),
+      shieldBroken: false,
+      shieldBlockFlashTimer: 0,
       flashTimer: 0,
       wobbleTimer: 0,
       wobbleDuration: 0.3,
@@ -75,6 +93,7 @@ export function createEnemiesState(config) {
       windupProgress: 0,
       attackProgress: 0,
       moveSpeedNow: 0,
+      _priorityTmp: 0,
     };
   });
 }
@@ -89,6 +108,8 @@ export function resetEnemiesOnPlayerRespawn(enemies, config) {
     if (wasDeadOrDying && !respawnDead) {
       e.alive = false;
       e.visible = false;
+      e.sleeping = false;
+      e.hasAttackToken = false;
       e.state = 'dead';
       e.kbVx = 0;
       e.kbVz = 0;
@@ -97,15 +118,22 @@ export function resetEnemiesOnPlayerRespawn(enemies, config) {
 
     e.x = e.spawnX;
     e.z = e.spawnZ;
-    e.yaw = 0;
+    e.yaw = Math.PI * 0.02 * ((i % 3) - 1);
     e.hp = e.maxHp;
     e.hasTakenDamage = false;
     e.alive = true;
     e.visible = true;
+    e.sleeping = false;
     e.state = 'idle';
     e.stateTimer = 0;
     e.stateDuration = 0;
+    e.waitTimer = 0;
+    e.hasAttackToken = false;
+    e.comboHitIndex = 0;
+    e.comboGapProgress = 0;
     e.hasHitPlayer = false;
+    e.shieldBroken = false;
+    e.shieldBlockFlashTimer = 0;
     e.flashTimer = 0;
     e.wobbleTimer = 0;
     e.kbVx = 0;
@@ -118,10 +146,142 @@ export function resetEnemiesOnPlayerRespawn(enemies, config) {
 }
 
 export function damageEnemy(enemy, { damage, attackType, dirX, dirZ, config }) {
-  if (!enemy.alive) return { defeated: false, interrupted: false };
+  if (!enemy.alive) {
+    return {
+      actualDamage: 0,
+      defeated: false,
+      interrupted: false,
+      blocked: false,
+      shieldBroken: false,
+      backstab: false,
+    };
+  }
 
   const spec = enemy.spec;
-  enemy.hp = Math.max(0, enemy.hp - damage);
+  const fx = Math.sin(enemy.yaw);
+  const fz = Math.cos(enemy.yaw);
+
+  // Kalkan açısı kontrolü: düşmandan saldıran oyuncuya doğru yön = (-dirX, -dirZ)
+  let isFrontShieldHit = false;
+  let isRearHit = false;
+  if (enemy.hasShield && !enemy.shieldBroken) {
+    const frontDot = clamp((-dirX) * fx + (-dirZ) * fz, -1, 1);
+    const angleFromFront = Math.acos(frontDot);
+    const halfShieldRad = (spec.shieldArcDeg * 0.5) * (Math.PI / 180);
+    // Sendeleme (stagger) halindeyken kalkan guard açık kalmaz
+    if (enemy.state !== 'stagger' && angleFromFront <= halfShieldRad) {
+      isFrontShieldHit = true;
+    } else if (angleFromFront > halfShieldRad) {
+      isRearHit = true;
+    }
+  }
+
+  // 1) Kalkan önden HAFİF saldırıyı karşılar (%70 hasar azaltma, sendelemez)
+  if (isFrontShieldHit && attackType === 'light') {
+    const mult = spec.shieldLightDamageMultiplier ?? 0.3;
+    const actualDamage = Math.max(1, Math.round(damage * mult));
+    enemy.hp = Math.max(0, enemy.hp - actualDamage);
+    enemy.hasTakenDamage = true;
+
+    const kbSpeed = spec.knockbackLight * 0.25 * spec.knockbackDecay;
+    enemy.kbVx += dirX * kbSpeed;
+    enemy.kbVz += dirZ * kbSpeed;
+
+    enemy.shieldBlockFlashTimer = 0.20;
+    enemy.wobbleDuration = 0.14;
+    enemy.wobbleTimer = enemy.wobbleDuration;
+    enemy.wobbleDirX = dirX;
+    enemy.wobbleDirZ = dirZ;
+
+    if (enemy.hp <= 0) {
+      enemy.alive = false;
+      enemy.hasAttackToken = false;
+      enemy.state = 'dying';
+      enemy.deathTimer = 0;
+      enemy.windupProgress = 0;
+      enemy.attackProgress = 0;
+      enemy.comboGapProgress = 0;
+      enemy.moveSpeedNow = 0;
+      return {
+        actualDamage,
+        defeated: true,
+        interrupted: false,
+        blocked: true,
+        shieldBroken: false,
+        backstab: false,
+      };
+    }
+
+    return {
+      actualDamage,
+      defeated: false,
+      interrupted: false,
+      blocked: true,
+      shieldBroken: false,
+      backstab: false,
+    };
+  }
+
+  // 2) Kalkana önden AĞIR saldırı gelirse kalkan kırılır ve düşman sendeler
+  if (isFrontShieldHit && attackType === 'heavy') {
+    enemy.shieldBroken = true;
+    const actualDamage = damage;
+    enemy.hp = Math.max(0, enemy.hp - actualDamage);
+    enemy.hasTakenDamage = true;
+
+    const kbDist = spec.knockbackHeavy * (spec.shieldBreakKnockbackMultiplier ?? 1.15);
+    const initialSpeed = kbDist * spec.knockbackDecay;
+    enemy.kbVx += dirX * initialSpeed;
+    enemy.kbVz += dirZ * initialSpeed;
+
+    enemy.flashTimer = (spec.flashDurationMs / 1000) * 1.25;
+    enemy.wobbleDuration = 0.36;
+    enemy.wobbleTimer = enemy.wobbleDuration;
+    enemy.wobbleDirX = dirX;
+    enemy.wobbleDirZ = dirZ;
+
+    if (enemy.hp <= 0) {
+      enemy.alive = false;
+      enemy.hasAttackToken = false;
+      enemy.state = 'dying';
+      enemy.deathTimer = 0;
+      enemy.windupProgress = 0;
+      enemy.attackProgress = 0;
+      enemy.comboGapProgress = 0;
+      enemy.moveSpeedNow = 0;
+      enemy.kbVx *= 0.35;
+      enemy.kbVz *= 0.35;
+      return {
+        actualDamage,
+        defeated: true,
+        interrupted: true,
+        blocked: false,
+        shieldBroken: true,
+        backstab: false,
+      };
+    }
+
+    enemy.hasAttackToken = false;
+    enemy.state = 'stagger';
+    enemy.stateTimer = 0;
+    enemy.stateDuration = (spec.shieldBreakStaggerMs || 950) / 1000;
+    enemy.windupProgress = 0;
+    enemy.attackProgress = 0;
+    enemy.comboGapProgress = 0;
+
+    return {
+      actualDamage,
+      defeated: false,
+      interrupted: true,
+      blocked: false,
+      shieldBroken: true,
+      backstab: false,
+    };
+  }
+
+  // 3) Normal darbe (kalkansız düşman, kırık kalkanlı asker veya askere arkadan vuruş)
+  const actualDamage = damage;
+  enemy.hp = Math.max(0, enemy.hp - actualDamage);
   enemy.hasTakenDamage = true;
 
   const kbDist = attackType === 'heavy' ? spec.knockbackHeavy : spec.knockbackLight;
@@ -136,32 +296,57 @@ export function damageEnemy(enemy, { damage, attackType, dirX, dirZ, config }) {
   enemy.wobbleDirZ = dirZ;
 
   let interrupted = false;
-  if (enemy.state === 'windup' && enemy.hp > 0) {
+  if ((enemy.state === 'windup' || enemy.state === 'comboGap') && enemy.hp > 0) {
+    const allowLight =
+      config.enemies.interruptWindupOnLightHit &&
+      spec.interruptibleByLight !== false &&
+      spec.interruptibleDuringWindup !== false;
+    const allowHeavy = spec.interruptibleByHeavy !== false;
+
     const canInterrupt =
-      attackType === 'heavy' ||
-      (attackType === 'light' && config.enemies.interruptWindupOnLightHit && spec.interruptibleDuringWindup);
+      (attackType === 'heavy' && allowHeavy) ||
+      (attackType === 'light' && allowLight);
+
     if (canInterrupt) {
       interrupted = true;
-      enemy.state = 'recovery';
+      enemy.hasAttackToken = false;
+      enemy.state = 'stagger';
       enemy.stateTimer = 0;
-      enemy.stateDuration = spec.staggerDurationMs / 1000;
+      enemy.stateDuration = (spec.staggerDurationMs || 280) / 1000;
       enemy.windupProgress = 0;
+      enemy.comboGapProgress = 0;
     }
   }
 
   if (enemy.hp <= 0) {
     enemy.alive = false;
+    enemy.hasAttackToken = false;
     enemy.state = 'dying';
     enemy.deathTimer = 0;
     enemy.windupProgress = 0;
     enemy.attackProgress = 0;
+    enemy.comboGapProgress = 0;
     enemy.moveSpeedNow = 0;
     enemy.kbVx *= 0.35;
     enemy.kbVz *= 0.35;
-    return { defeated: true, interrupted };
+    return {
+      actualDamage,
+      defeated: true,
+      interrupted,
+      blocked: false,
+      shieldBroken: false,
+      backstab: isRearHit,
+    };
   }
 
-  return { defeated: false, interrupted };
+  return {
+    actualDamage,
+    defeated: false,
+    interrupted,
+    blocked: false,
+    shieldBroken: false,
+    backstab: isRearHit,
+  };
 }
 
 function enterState(e, nextState, durationSec = 0) {
@@ -170,6 +355,7 @@ function enterState(e, nextState, durationSec = 0) {
   e.stateDuration = durationSec;
   e.windupProgress = 0;
   e.attackProgress = 0;
+  e.comboGapProgress = 0;
   if (nextState !== 'attack') {
     e.hasHitPlayer = false;
   }
@@ -182,15 +368,93 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
   const char = worldState.character;
   const playerAlive = !combatState.player.dead;
 
+  const sleepDist = config.enemies.sleepDistance ?? 1500;
+  const sleepDistSq = sleepDist * sleepDist;
+  const maxAttackers = Math.max(1, config.enemies.maxSimultaneousAttackers ?? 2);
+  const waitMin = config.enemies.waitOrbitMinDist ?? 30;
+  const waitMax = config.enemies.waitOrbitMaxDist ?? 50;
+
+  // 1) Uyku mesafesi kontrolü + saldırı sırası (en fazla 2 eşzamanlı saldırgan) dağıtımı
+  _awakeAliveList.length = 0;
+  _tokenCandidates.length = 0;
+  let committedTokenCount = 0;
+
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    const spec = e.spec;
-
     if (e.state === 'dead') continue;
+
+    const dxP = char.x - e.x;
+    const dzP = char.z - e.z;
+    const distSq = dxP * dxP + dzP * dzP;
+
+    if (e.state !== 'dying' && distSq > sleepDistSq) {
+      if (!e.sleeping) {
+        e.sleeping = true;
+        e.hasAttackToken = false;
+        e.moveSpeedNow = 0;
+        e.kbVx = 0;
+        e.kbVz = 0;
+        if (e.state === 'windup' || e.state === 'attack' || e.state === 'comboGap') {
+          enterState(e, 'idle', 0);
+        }
+      }
+      continue;
+    }
+
+    e.sleeping = false;
+    if (!e.alive) continue;
+
+    _awakeAliveList.push(e);
+
+    if (!playerAlive) {
+      e.hasAttackToken = false;
+      continue;
+    }
+
+    const isCommittedAttack = e.state === 'windup' || e.state === 'attack' || e.state === 'comboGap';
+    if (isCommittedAttack) {
+      e.hasAttackToken = true;
+      committedTokenCount += 1;
+    } else if (e.state === 'chase' || e.state === 'wait') {
+      const dist = Math.sqrt(distSq);
+      const waitBonus = Math.min(e.waitTimer * 16, 36);
+      const chaseHysteresis = e.hasAttackToken ? 8 : 0;
+      e._priorityTmp = dist - waitBonus - chaseHysteresis;
+      e.hasAttackToken = false;
+      _tokenCandidates.push(e);
+    } else {
+      e.hasAttackToken = false;
+    }
+  }
+
+  let availableSlots = Math.max(0, maxAttackers - committedTokenCount);
+  while (availableSlots > 0 && _tokenCandidates.length > 0) {
+    let bestIdx = 0;
+    let bestScore = _tokenCandidates[0]._priorityTmp;
+    for (let k = 1; k < _tokenCandidates.length; k++) {
+      if (_tokenCandidates[k]._priorityTmp < bestScore) {
+        bestScore = _tokenCandidates[k]._priorityTmp;
+        bestIdx = k;
+      }
+    }
+    const chosen = _tokenCandidates[bestIdx];
+    chosen.hasAttackToken = true;
+    chosen.waitTimer = 0;
+    availableSlots -= 1;
+    _tokenCandidates.splice(bestIdx, 1);
+  }
+
+  // 2) Uyanık düşmanların yapay zekası
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.state === 'dead' || e.sleeping) continue;
+
+    const spec = e.spec;
 
     if (e.state === 'dying') {
       e.deathTimer += simDt;
       e.flashTimer = Math.max(0, e.flashTimer - simDt);
+      e.shieldBlockFlashTimer = Math.max(0, e.shieldBlockFlashTimer - simDt);
 
       const kbSpeed = Math.hypot(e.kbVx, e.kbVz);
       if (kbSpeed > 0.05) {
@@ -211,6 +475,7 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
     }
 
     e.flashTimer = Math.max(0, e.flashTimer - simDt);
+    e.shieldBlockFlashTimer = Math.max(0, e.shieldBlockFlashTimer - simDt);
     e.wobbleTimer = Math.max(0, e.wobbleTimer - simDt);
     e.moveSpeedNow = 0;
 
@@ -252,8 +517,12 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
       }
     } else if (e.state === 'chase') {
       if (outOfLeash) {
+        e.hasAttackToken = false;
         enterState(e, 'return', 0);
+      } else if (!e.hasAttackToken) {
+        enterState(e, 'wait', 0);
       } else if (distToPlayer <= spec.attackRange + char.radius * 0.55) {
+        e.comboHitIndex = 1;
         enterState(e, 'windup', spec.windupMs / 1000);
       } else {
         turnToward(e, toPlayerYaw, 11, simDt);
@@ -262,6 +531,57 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
         e.x += nx * spec.moveSpeed * simDt;
         e.z += nz * spec.moveSpeed * simDt;
         e.moveSpeedNow = spec.moveSpeed;
+      }
+    } else if (e.state === 'wait') {
+      if (outOfLeash) {
+        e.hasAttackToken = false;
+        enterState(e, 'return', 0);
+      } else if (e.hasAttackToken) {
+        enterState(e, 'chase', 0);
+      } else {
+        e.waitTimer += simDt;
+        e.strafeFlipTimer -= simDt;
+        if (e.strafeFlipTimer <= 0) {
+          e.strafeDir = -e.strafeDir;
+          e.strafeFlipTimer = 2.1 + e.preferredOrbitFrac * 1.4;
+        }
+
+        turnToward(e, toPlayerYaw, 10, simDt);
+
+        const toX = dxP / Math.max(distToPlayer, 1e-4);
+        const toZ = dzP / Math.max(distToPlayer, 1e-4);
+        const sideX = -toZ * e.strafeDir;
+        const sideZ = toX * e.strafeDir;
+
+        const targetOrbit = waitMin + (waitMax - waitMin) * (0.2 + 0.6 * e.preferredOrbitFrac);
+        let radial = 0;
+        let tangent = 0.92;
+        let spdRatio = spec.strafeSpeedRatio;
+
+        if (distToPlayer > waitMax) {
+          radial = 0.86;
+          tangent = 0.45;
+          spdRatio = 0.92;
+        } else if (distToPlayer < waitMin) {
+          radial = -0.85;
+          tangent = 0.55;
+          spdRatio = 0.82;
+        } else {
+          radial = clamp((distToPlayer - targetOrbit) / 14, -0.38, 0.38);
+          tangent = 0.94;
+          spdRatio = spec.strafeSpeedRatio;
+        }
+
+        let mx = sideX * tangent + toX * radial;
+        let mz = sideZ * tangent + toZ * radial;
+        const mLen = Math.hypot(mx, mz) || 1;
+        mx /= mLen;
+        mz /= mLen;
+
+        const moveSpd = spec.moveSpeed * spdRatio;
+        e.x += mx * moveSpd * simDt;
+        e.z += mz * moveSpd * simDt;
+        e.moveSpeedNow = moveSpd;
       }
     } else if (e.state === 'windup') {
       e.stateTimer += simDt;
@@ -274,7 +594,7 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
 
       if (e.stateTimer >= e.stateDuration) {
         enterState(e, 'attack', spec.activeMs / 1000);
-        events.push({ type: 'enemySwing', enemyId: e.id });
+        events.push({ type: 'enemySwing', enemyId: e.id, comboHitIndex: e.comboHitIndex || 1 });
       }
     } else if (e.state === 'attack') {
       e.stateTimer += simDt;
@@ -314,9 +634,39 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
       }
 
       if (e.stateTimer >= e.stateDuration) {
-        enterState(e, 'recovery', spec.recoveryMs / 1000);
+        const totalCombo = spec.comboHits || 1;
+        if (e.comboHitIndex < totalCombo && playerAlive && !outOfLeash) {
+          enterState(e, 'comboGap', (spec.comboGapMs || 250) / 1000);
+        } else {
+          e.hasAttackToken = false;
+          enterState(e, 'recovery', spec.recoveryMs / 1000);
+        }
+      }
+    } else if (e.state === 'comboGap') {
+      e.stateTimer += simDt;
+      e.comboGapProgress = clamp(e.stateTimer / Math.max(e.stateDuration, 1e-4), 0, 1);
+
+      if (e.comboGapProgress < 0.7) {
+        turnToward(e, toPlayerYaw, 10, simDt);
+      }
+
+      if (distToPlayer > spec.attackRange * 0.72 && distToPlayer > 1e-4) {
+        const stepSpd = spec.moveSpeed * 0.75;
+        e.x += (dxP / distToPlayer) * stepSpd * simDt;
+        e.z += (dzP / distToPlayer) * stepSpd * simDt;
+        e.moveSpeedNow = stepSpd;
+      }
+
+      if (!playerAlive || outOfLeash) {
+        e.hasAttackToken = false;
+        enterState(e, 'return', 0);
+      } else if (e.stateTimer >= e.stateDuration) {
+        e.comboHitIndex += 1;
+        enterState(e, 'attack', spec.activeMs / 1000);
+        events.push({ type: 'enemySwing', enemyId: e.id, comboHitIndex: e.comboHitIndex });
       }
     } else if (e.state === 'recovery') {
+      e.hasAttackToken = false;
       e.stateTimer += simDt;
       if (e.stateTimer >= e.stateDuration) {
         if (outOfLeash) {
@@ -326,7 +676,18 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
           enterState(e, 'retreat', spec.retreatDurationMs / 1000);
         }
       }
+    } else if (e.state === 'stagger') {
+      e.hasAttackToken = false;
+      e.stateTimer += simDt;
+      if (e.stateTimer >= e.stateDuration) {
+        if (outOfLeash) {
+          enterState(e, 'return', 0);
+        } else {
+          enterState(e, 'chase', 0);
+        }
+      }
     } else if (e.state === 'retreat') {
+      e.hasAttackToken = false;
       e.stateTimer += simDt;
       if (outOfLeash) {
         enterState(e, 'return', 0);
@@ -354,8 +715,8 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
         }
       }
     } else if (e.state === 'return') {
+      e.hasAttackToken = false;
       const returnSpd = spec.moveSpeed * 1.1;
-      // Yerine dönerken canını doldurur
       e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.8 * simDt);
 
       if (distFromHome <= 3.5) {
@@ -363,6 +724,7 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
         e.z = e.spawnZ;
         e.hp = e.maxHp;
         e.hasTakenDamage = false;
+        e.shieldBroken = false;
         enterState(e, 'idle', 0);
       } else {
         const homeYaw = Math.atan2(dxHome, dzHome);
@@ -376,17 +738,14 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
     }
   }
 
-  // Basit itme / ayırma: düşman-düşman, düşman-kukla, düşman-oyuncu ve engel çarpışmaları
+  // 3) Basit itme / ayırma: yalnızca uyanık (awake) düşmanlar üzerinden çalışır
   const dummies = combatState.dummies;
   for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < enemies.length; i++) {
-      const a = enemies[i];
-      if (!a.alive) continue;
+    for (let i = 0; i < _awakeAliveList.length; i++) {
+      const a = _awakeAliveList[i];
 
-      for (let j = i + 1; j < enemies.length; j++) {
-        const b = enemies[j];
-        if (!b.alive) continue;
-        resolveCircleSeparationPair(a, b, 0.5, 0.5);
+      for (let j = i + 1; j < _awakeAliveList.length; j++) {
+        resolveCircleSeparationPair(a, _awakeAliveList[j], 0.5, 0.5);
       }
 
       for (let d = 0; d < dummies.length; d++) {

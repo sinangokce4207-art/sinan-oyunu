@@ -2,8 +2,11 @@ import { CONFIG } from './config.js';
 import { createSoundEngine } from './audio/soundEngine.js';
 import {
   createCombatState,
+  getLockedEnemy,
   queueCombatAction,
   stepCombat,
+  switchLockTarget,
+  toggleLockOn,
 } from './game/combatLogic.js';
 import { createWorldState, stepWorld } from './game/worldLogic.js';
 import { createInputManager } from './input/inputManager.js';
@@ -50,6 +53,28 @@ function bootstrap() {
     queueCombatAction(combatState, actionType, CONFIG);
   }
 
+  function handleToggleLockOn() {
+    soundEngine.unlock();
+    const res = toggleLockOn(combatState, worldState, CONFIG);
+    if (res.action === 'locked') {
+      soundEngine.playLockOn('lock');
+    } else if (res.action === 'cleared') {
+      soundEngine.playLockOn('clear');
+    } else {
+      hud?.showToast('Yakında düşman yok', 'lock', 0.9);
+    }
+    return res;
+  }
+
+  function handleSwitchLockTarget() {
+    soundEngine.unlock();
+    const res = switchLockTarget(combatState, worldState, CONFIG);
+    if (res.action === 'switched' || res.action === 'locked') {
+      soundEngine.playLockOn('switch');
+    }
+    return res;
+  }
+
   hud = createHud({
     config: CONFIG,
     initialAngleDeg: cameraController.getState().targetAngleDeg,
@@ -57,6 +82,8 @@ function bootstrap() {
     onToggleCameraAngle: handleToggleCameraAngle,
     onToggleDebug: handleToggleDebug,
     onCombatAction: handleCombatAction,
+    onToggleLockOn: handleToggleLockOn,
+    onSwitchLockTarget: handleSwitchLockTarget,
     onUserGesture: handleUserGesture,
   });
 
@@ -67,6 +94,8 @@ function bootstrap() {
     onToggleDebug: handleToggleDebug,
     onZoomDelta: (delta) => cameraController.adjustZoom(delta),
     onCombatAction: handleCombatAction,
+    onToggleLockOn: handleToggleLockOn,
+    onSwitchLockTarget: handleSwitchLockTarget,
     onUserGesture: handleUserGesture,
   });
 
@@ -124,6 +153,9 @@ function bootstrap() {
           isInvulnerable: combatState.action.isInvulnerable,
           hitStopTimer: combatState.hitStopTimer,
         },
+        lockOn: {
+          targetId: combatState.lockOn.targetId,
+        },
         dummies: combatState.dummies.map((d) => ({
           id: d.id,
           x: d.x,
@@ -135,10 +167,16 @@ function bootstrap() {
         enemies: combatState.enemies.map((e) => ({
           id: e.id,
           typeId: e.typeId,
+          name: e.name,
           x: e.x,
           z: e.z,
           hp: e.hp,
           alive: e.alive,
+          sleeping: e.sleeping,
+          hasShield: e.hasShield,
+          shieldBroken: e.shieldBroken,
+          hasAttackToken: e.hasAttackToken,
+          comboHitIndex: e.comboHitIndex,
           state: e.state,
           hasTakenDamage: e.hasTakenDamage,
         })),
@@ -206,26 +244,57 @@ function bootstrap() {
           );
         }
       } else if (ev.type === 'hit') {
-        soundEngine.playHit(ev.isHeavy, ev.isFinisher);
-        const shakeCfg = CONFIG.combat.cameraShake;
-        const shakeIntensity = ev.isHeavy
-          ? shakeCfg.heavyIntensity
-          : (ev.isFinisher ? shakeCfg.finisherIntensity : shakeCfg.lightIntensity);
-        const shakeDur = ev.isHeavy
-          ? shakeCfg.heavyDurationMs
-          : (ev.isFinisher ? shakeCfg.finisherDurationMs : shakeCfg.lightDurationMs);
-        cameraController.addShake(shakeIntensity, shakeDur, ev.dirX, ev.dirZ);
+        if (ev.blocked) {
+          soundEngine.playShieldBlock();
+          cameraController.addShake(0.95, 95, ev.dirX, ev.dirZ);
+          sceneRenderer.vfx.spawnShieldBlock({
+            x: ev.x,
+            y: ev.y,
+            z: ev.z,
+            dirX: ev.dirX,
+            dirZ: ev.dirZ,
+          });
+          hud.spawnDamageNumber(ev.x, ev.y + 2.4, ev.z, ev.damage, 'blocked');
+        } else if (ev.shieldBroken) {
+          soundEngine.playShieldBreak();
+          cameraController.addShake(5.8, 260, ev.dirX, ev.dirZ);
+          sceneRenderer.vfx.spawnShieldBreak({
+            x: ev.x,
+            y: ev.y,
+            z: ev.z,
+            dirX: ev.dirX,
+            dirZ: ev.dirZ,
+          });
+          hud.spawnDamageNumber(ev.x, ev.y + 2.6, ev.z, ev.damage, 'shieldBreak');
+          hud.showToast('KALKAN KIRILDI!', 'shield-break', 1.25);
+        } else {
+          soundEngine.playHit(ev.isHeavy, ev.isFinisher);
+          const shakeCfg = CONFIG.combat.cameraShake;
+          const shakeIntensity = ev.isHeavy
+            ? shakeCfg.heavyIntensity
+            : (ev.isFinisher ? shakeCfg.finisherIntensity : shakeCfg.lightIntensity);
+          const shakeDur = ev.isHeavy
+            ? shakeCfg.heavyDurationMs
+            : (ev.isFinisher ? shakeCfg.finisherDurationMs : shakeCfg.lightDurationMs);
+          cameraController.addShake(shakeIntensity, shakeDur, ev.dirX, ev.dirZ);
 
-        sceneRenderer.vfx.spawnHitSparks({
-          x: ev.x,
-          y: ev.y,
-          z: ev.z,
-          dirX: ev.dirX,
-          dirZ: ev.dirZ,
-          isHeavy: ev.isHeavy,
-          isFinisher: ev.isFinisher,
-        });
-        hud.spawnDamageNumber(ev.x, ev.y + 2.4, ev.z, ev.damage, ev.isHeavy || ev.isFinisher);
+          sceneRenderer.vfx.spawnHitSparks({
+            x: ev.x,
+            y: ev.y,
+            z: ev.z,
+            dirX: ev.dirX,
+            dirZ: ev.dirZ,
+            isHeavy: ev.isHeavy,
+            isFinisher: ev.isFinisher,
+          });
+          hud.spawnDamageNumber(
+            ev.x,
+            ev.y + 2.4,
+            ev.z,
+            ev.damage,
+            ev.isHeavy || ev.isFinisher ? 'heavy' : 'normal'
+          );
+        }
       } else if (ev.type === 'dummyDefeated' || ev.type === 'enemyDefeated') {
         soundEngine.playDummyDefeat();
         sceneRenderer.vfx.spawnDefeatBurst({
@@ -264,10 +333,32 @@ function bootstrap() {
       } else if (ev.type === 'checkpointActivated') {
         soundEngine.playCheckpoint();
         hud.showToast('Kontrol Noktası Kaydedildi', 'checkpoint', 1.5);
+      } else if (ev.type === 'lockSwitched') {
+        soundEngine.playLockOn('switch');
+      } else if (ev.type === 'lockCleared') {
+        soundEngine.playLockOn('clear');
       }
     }
 
-    cameraController.update(worldState.character.x, worldState.character.z, simDt, rawDt);
+    // Odaklanılan düşmana doğru hafif kamera kayması
+    let camTargetX = worldState.character.x;
+    let camTargetZ = worldState.character.z;
+    const lockedEnemy = getLockedEnemy(combatState);
+    if (lockedEnemy) {
+      const lockCfg = CONFIG.combat.lockOn;
+      let leadX = (lockedEnemy.x - camTargetX) * lockCfg.cameraLeadStrength;
+      let leadZ = (lockedEnemy.z - camTargetZ) * lockCfg.cameraLeadStrength;
+      const leadLen = Math.hypot(leadX, leadZ);
+      if (leadLen > lockCfg.cameraMaxLead && leadLen > 1e-4) {
+        const s = lockCfg.cameraMaxLead / leadLen;
+        leadX *= s;
+        leadZ *= s;
+      }
+      camTargetX += leadX;
+      camTargetZ += leadZ;
+    }
+
+    cameraController.update(camTargetX, camTargetZ, simDt, rawDt);
     sceneRenderer.render(cameraController.camera, worldState.character, combatState, debugMode, simDt, rawDt);
 
     hud.updateFps(nowMs);
@@ -275,7 +366,16 @@ function bootstrap() {
     hud.updatePlayerHealth(combatState.player, CONFIG, rawDt);
     hud.updateStamina(combatState.stamina, combatState, CONFIG, rawDt);
     hud.updateComboDots(combatState, rawDt);
-    hud.updateWorldOverlay(combatState.dummies, combatState.enemies, debugMode, projectToView, viewWidth, viewHeight, rawDt);
+    hud.updateWorldOverlay(
+      combatState.dummies,
+      combatState.enemies,
+      debugMode,
+      projectToView,
+      viewWidth,
+      viewHeight,
+      rawDt,
+      combatState.lockOn.targetId
+    );
 
     requestAnimationFrame(frame);
   }

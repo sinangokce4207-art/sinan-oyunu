@@ -4,11 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#11141a" />
-  <meta name="description" content="2.5D karanlık fantezi aksiyon oyunu — Aşama 3A" />
+  <meta name="description" content="2.5D karanlık fantezi aksiyon oyunu — Aşama 3B" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Sinan — Aşama 3A</title>
+  <title>Sinan — Aşama 3B</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
@@ -95,6 +95,43 @@
   <div id="death-fade" class="death-fade" aria-hidden="true"></div>
 
   <div id="combat-controls" class="combat-controls" data-ui="true">
+    <button
+      id="btn-lock-switch"
+      class="action-btn action-btn-switch is-inactive"
+      type="button"
+      aria-label="Odak hedefini değiştir (Tab / E)"
+      title="Hedef Değiştir (Tab / E)"
+    >
+      <svg class="action-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="17 1 21 5 17 9" />
+        <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+        <polyline points="7 23 3 19 7 15" />
+        <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+      </svg>
+      <span class="action-btn-label">Değiş</span>
+      <kbd class="action-btn-kbd">Tab</kbd>
+    </button>
+
+    <button
+      id="btn-lock-on"
+      class="action-btn action-btn-lock"
+      type="button"
+      aria-pressed="false"
+      aria-label="Düşmana odaklan (Q / Orta tık)"
+      title="Odaklan (Q / Orta tık)"
+    >
+      <svg class="action-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="7" />
+        <line x1="12" y1="2" x2="12" y2="6" />
+        <line x1="12" y1="18" x2="12" y2="22" />
+        <line x1="2" y1="12" x2="6" y2="12" />
+        <line x1="18" y1="12" x2="22" y2="12" />
+        <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+      </svg>
+      <span class="action-btn-label">Odak</span>
+      <kbd class="action-btn-kbd">Q</kbd>
+    </button>
+
     <button
       id="btn-attack-heavy"
       class="action-btn action-btn-heavy"

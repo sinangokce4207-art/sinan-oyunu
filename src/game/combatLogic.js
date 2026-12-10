@@ -115,9 +115,146 @@ export function createCombatState(config) {
       fadeTimer: 0,
       fadeDuration: 0.2,
     },
+    lockOn: {
+      targetId: null,
+    },
     dummies: createDummies(config),
     enemies: createEnemiesState(config),
   };
+}
+
+export function getLockedEnemy(combatState) {
+  const id = combatState.lockOn?.targetId;
+  if (!id) return null;
+  const enemies = combatState.enemies;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.id === id) {
+      return e.alive && !e.sleeping ? e : null;
+    }
+  }
+  return null;
+}
+
+export function findBestLockTarget(char, enemies, config, excludeId = null, customMaxRange = null) {
+  const lockCfg = config.combat.lockOn;
+  const maxRange = customMaxRange ?? lockCfg.maxRange;
+  const fx = Math.sin(char.yaw);
+  const fz = Math.cos(char.yaw);
+
+  let best = null;
+  let bestScore = Infinity;
+
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e.alive || e.sleeping || e.id === excludeId) continue;
+
+    const dx = e.x - char.x;
+    const dz = e.z - char.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > maxRange) continue;
+
+    const distNorm = dist / Math.max(maxRange, 1);
+    let angleNorm = 0;
+    if (dist > 1e-4) {
+      const dot = clamp((dx * fx + dz * fz) / dist, -1, 1);
+      angleNorm = Math.acos(dot) / Math.PI;
+    }
+
+    const isActiveThreat =
+      e.state === 'alert' ||
+      e.state === 'chase' ||
+      e.state === 'wait' ||
+      e.state === 'windup' ||
+      e.state === 'attack' ||
+      e.state === 'comboGap';
+
+    const score =
+      distNorm * (1 - lockCfg.facingWeight) +
+      angleNorm * lockCfg.facingWeight -
+      (isActiveThreat ? lockCfg.threatBonus : 0);
+
+    if (score < bestScore) {
+      bestScore = score;
+      best = e;
+    }
+  }
+
+  return best;
+}
+
+export function toggleLockOn(combatState, worldState, config) {
+  if (combatState.player.dead) {
+    combatState.lockOn.targetId = null;
+    return { action: 'cleared', target: null };
+  }
+
+  const current = getLockedEnemy(combatState);
+  if (current) {
+    combatState.lockOn.targetId = null;
+    return { action: 'cleared', target: null };
+  }
+
+  const best = findBestLockTarget(worldState.character, combatState.enemies, config);
+  if (best) {
+    combatState.lockOn.targetId = best.id;
+    return { action: 'locked', target: best };
+  }
+
+  combatState.lockOn.targetId = null;
+  return { action: 'none', target: null };
+}
+
+export function switchLockTarget(combatState, worldState, config) {
+  if (combatState.player.dead) {
+    return { action: 'none', target: null };
+  }
+
+  const current = getLockedEnemy(combatState);
+  if (!current) {
+    return toggleLockOn(combatState, worldState, config);
+  }
+
+  const char = worldState.character;
+  const maxRange = config.combat.lockOn.breakRange;
+  const currAngle = Math.atan2(current.x - char.x, -(current.z - char.z));
+
+  let bestNext = null;
+  let bestDelta = Infinity;
+  let bestDist = Infinity;
+
+  const enemies = combatState.enemies;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e.alive || e.sleeping || e.id === current.id) continue;
+
+    const dx = e.x - char.x;
+    const dz = e.z - char.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > maxRange) continue;
+
+    const ang = Math.atan2(dx, -dz);
+    let delta = ang - currAngle;
+    while (delta <= 1e-4) delta += Math.PI * 2;
+    while (delta > Math.PI * 2 + 1e-4) delta -= Math.PI * 2;
+
+    if (delta < bestDelta - 0.12 || (Math.abs(delta - bestDelta) <= 0.12 && dist < bestDist)) {
+      bestDelta = delta;
+      bestDist = dist;
+      bestNext = e;
+    }
+  }
+
+  if (!bestNext) {
+    return { action: 'unchanged', target: current };
+  }
+
+  combatState.lockOn.targetId = bestNext.id;
+  return { action: 'switched', target: bestNext };
+}
+
+export function clearLockOn(combatState) {
+  combatState.lockOn.targetId = null;
 }
 
 export function queueCombatAction(combatState, actionType, config) {
@@ -141,7 +278,11 @@ export function queueCombatAction(combatState, actionType, config) {
   return true;
 }
 
-function findAimAssistYaw(char, inputMove, dummies, enemies, config) {
+function findAimAssistYaw(char, inputMove, dummies, enemies, config, lockedEnemy = null) {
+  if (lockedEnemy && lockedEnemy.alive && !lockedEnemy.sleeping) {
+    return Math.atan2(lockedEnemy.x - char.x, lockedEnemy.z - char.z);
+  }
+
   const hasInput = Math.hypot(inputMove.x || 0, inputMove.y || 0) > 0.15;
   let dirX = Math.sin(char.yaw);
   let dirZ = Math.cos(char.yaw);
@@ -163,7 +304,7 @@ function findAimAssistYaw(char, inputMove, dummies, enemies, config) {
   const scanList = (list) => {
     for (let i = 0; i < list.length; i++) {
       const target = list[i];
-      if (!target.alive) continue;
+      if (!target.alive || target.sleeping) continue;
 
       const dx = target.x - char.x;
       const dz = target.z - char.z;
@@ -266,7 +407,14 @@ function tryStartAction(type, combatState, worldState, inputMove, config, events
     act.arcAngleDeg = spec.arcAngleDeg;
     act.knockback = spec.knockback;
     act.hitTargetIds.clear();
-    act.aimTargetYaw = findAimAssistYaw(char, inputMove, combatState.dummies, combatState.enemies, config);
+    act.aimTargetYaw = findAimAssistYaw(
+      char,
+      inputMove,
+      combatState.dummies,
+      combatState.enemies,
+      config,
+      getLockedEnemy(combatState)
+    );
     act.lungeVx = 0;
     act.lungeVz = 0;
     act.isInvulnerable = false;
@@ -292,7 +440,14 @@ function tryStartAction(type, combatState, worldState, inputMove, config, events
   act.arcAngleDeg = spec.arcAngleDeg;
   act.knockback = spec.knockback;
   act.hitTargetIds.clear();
-  act.aimTargetYaw = findAimAssistYaw(char, inputMove, combatState.dummies, combatState.enemies, config);
+  act.aimTargetYaw = findAimAssistYaw(
+    char,
+    inputMove,
+    combatState.dummies,
+    combatState.enemies,
+    config,
+    getLockedEnemy(combatState)
+  );
   act.lungeVx = 0;
   act.lungeVz = 0;
   act.isInvulnerable = false;
@@ -408,7 +563,7 @@ function evaluateArcHits(combatState, worldState, config, events) {
 
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    if (!e.alive || act.hitTargetIds.has(e.id)) continue;
+    if (!e.alive || e.sleeping || act.hitTargetIds.has(e.id)) continue;
 
     const hitVec = isTargetInAttackArc(char, e, act.range, halfArcRad, fx, fz);
     if (!hitVec) continue;
@@ -422,14 +577,17 @@ function evaluateArcHits(combatState, worldState, config, events) {
       config,
     });
 
-    combatState.hitStopTimer = Math.max(combatState.hitStopTimer, hitStopSec);
+    const appliedHitStop = dmgRes.shieldBroken
+      ? Math.max(hitStopSec, 0.135)
+      : (dmgRes.blocked ? Math.min(hitStopSec, 0.025) : hitStopSec);
+    combatState.hitStopTimer = Math.max(combatState.hitStopTimer, appliedHitStop);
 
     events.push({
       type: 'hit',
       targetKind: 'enemy',
       attackType: act.type,
       comboIndex: act.comboIndex,
-      damage: act.damage,
+      damage: dmgRes.actualDamage,
       enemyId: e.id,
       x: e.x,
       y: e.height,
@@ -438,8 +596,22 @@ function evaluateArcHits(combatState, worldState, config, events) {
       dirZ: hitVec.kz,
       isHeavy,
       isFinisher,
+      blocked: Boolean(dmgRes.blocked),
+      shieldBroken: Boolean(dmgRes.shieldBroken),
+      backstab: Boolean(dmgRes.backstab),
     });
 
+    if (dmgRes.shieldBroken) {
+      events.push({
+        type: 'enemyShieldBroken',
+        enemyId: e.id,
+        x: e.x,
+        y: e.height * 0.55,
+        z: e.z,
+        dirX: hitVec.kx,
+        dirZ: hitVec.kz,
+      });
+    }
     if (dmgRes.interrupted) {
       events.push({ type: 'enemyInterrupted', enemyId: e.id });
     }
@@ -523,6 +695,7 @@ export function applyDamageToPlayer(combatState, { damage, dirX = 0, dirZ = 1 },
     combatState.action.type = 'idle';
     combatState.action.phase = 'none';
     combatState.action.isInvulnerable = false;
+    combatState.lockOn.targetId = null;
     events.push({ type: 'playerDied' });
   }
 
@@ -548,6 +721,55 @@ function checkCheckpoints(combatState, worldState, config, events) {
       };
       events.push({ type: 'checkpointActivated', checkpointId: cp.id, label: cp.label });
     }
+  }
+}
+
+function refreshLockOnTarget(combatState, worldState, config, events) {
+  const id = combatState.lockOn?.targetId;
+  if (!id) return;
+
+  const enemies = combatState.enemies;
+  let target = null;
+  for (let i = 0; i < enemies.length; i++) {
+    if (enemies[i].id === id) {
+      target = enemies[i];
+      break;
+    }
+  }
+
+  const char = worldState.character;
+  const lockCfg = config.combat.lockOn;
+
+  if (!target) {
+    combatState.lockOn.targetId = null;
+    events.push({ type: 'lockCleared' });
+    return;
+  }
+
+  if (!target.alive) {
+    if (lockCfg.autoSwitchOnKill) {
+      const replacement = findBestLockTarget(
+        char,
+        enemies,
+        config,
+        target.id,
+        lockCfg.autoSwitchRange
+      );
+      if (replacement) {
+        combatState.lockOn.targetId = replacement.id;
+        events.push({ type: 'lockSwitched', enemyId: replacement.id, name: replacement.name });
+        return;
+      }
+    }
+    combatState.lockOn.targetId = null;
+    events.push({ type: 'lockCleared' });
+    return;
+  }
+
+  const dist = Math.hypot(target.x - char.x, target.z - char.z);
+  if (target.sleeping || dist > lockCfg.breakRange) {
+    combatState.lockOn.targetId = null;
+    events.push({ type: 'lockCleared' });
   }
 }
 
@@ -598,6 +820,7 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
 
       combatState.stamina.current = combatState.stamina.max;
       combatState.stamina.regenDelayTimer = 0;
+      combatState.lockOn.targetId = null;
 
       resetEnemiesOnPlayerRespawn(combatState.enemies, config);
       events.push({ type: 'playerRespawned', x: cp.x, z: cp.z });
@@ -816,6 +1039,18 @@ export function stepCombat(combatState, worldState, inputMove, rawDt, config) {
       } else {
         events.push(ev);
       }
+    }
+  }
+
+  // Odaklanan hedef geçerliliği (ölünce otomatik yakın hedefe geç veya menzil dışında bırak)
+  refreshLockOnTarget(combatState, worldState, config, events);
+
+  // Odaklanma aktifken ve karakter boşta/yürüyorken odaklanan düşmana dönük kal
+  if (act.type === 'idle' && config.combat.lockOn.strafeFaceTarget) {
+    const locked = getLockedEnemy(combatState);
+    if (locked) {
+      const char = worldState.character;
+      motionOptions.overrideTargetYaw = Math.atan2(locked.x - char.x, locked.z - char.z);
     }
   }
 

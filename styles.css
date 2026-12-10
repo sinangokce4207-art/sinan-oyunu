@@ -351,6 +351,65 @@ body {
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 10px rgba(240, 120, 70, 0.45);
 }
 
+.damage-float.is-blocked {
+  color: #9dd4f7;
+  font-size: 15px;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9), 0 0 6px rgba(130, 200, 250, 0.42);
+}
+
+.damage-float.is-shield-break {
+  color: #ffe074;
+  font-size: 28px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 14px rgba(255, 200, 80, 0.65);
+}
+
+/* Odaklanma hedef nişangâhı */
+.lock-reticle {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.lock-reticle-diamond {
+  width: 24px;
+  height: 24px;
+  border: 2px solid #f7cb5e;
+  border-radius: 5px;
+  transform: rotate(45deg);
+  box-shadow: 0 0 12px rgba(247, 203, 94, 0.72), inset 0 0 8px rgba(247, 203, 94, 0.35);
+  position: relative;
+}
+
+.lock-reticle-diamond::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: #fff3c4;
+  box-shadow: 0 0 6px #f7cb5e;
+}
+
+.lock-reticle-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(14, 17, 23, 0.86);
+  border: 1px solid rgba(247, 203, 94, 0.56);
+  color: #fce297;
+  font: 700 10px/1.15 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
 /* Hasar ve ölüm ekran efektleri */
 .damage-vignette {
   position: fixed;
@@ -375,8 +434,8 @@ body {
   position: fixed;
   right: max(18px, env(safe-area-inset-right));
   bottom: max(18px, env(safe-area-inset-bottom));
-  width: 170px;
-  height: 168px;
+  width: 214px;
+  height: 172px;
   pointer-events: none;
   z-index: 20;
 }
@@ -399,7 +458,7 @@ body {
   cursor: pointer;
   touch-action: none;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  transition: transform 80ms ease, background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+  transition: transform 80ms ease, background-color 120ms ease, border-color 120ms ease, opacity 120ms ease, box-shadow 140ms ease;
 }
 
 .action-btn-light {
@@ -429,6 +488,34 @@ body {
   background: radial-gradient(circle at 35% 30%, rgba(134, 163, 204, 0.14), rgba(17, 20, 26, 0.62));
 }
 
+.action-btn-lock {
+  right: 98px;
+  bottom: 92px;
+  width: 54px;
+  height: 54px;
+  border-color: rgba(232, 226, 213, 0.34);
+  background: radial-gradient(circle at 35% 30%, rgba(232, 226, 213, 0.1), rgba(17, 20, 26, 0.58));
+}
+
+.action-btn-lock.is-locked-active {
+  border-color: rgba(247, 203, 94, 0.92);
+  background: radial-gradient(circle at 35% 30%, rgba(247, 203, 94, 0.28), rgba(32, 26, 14, 0.8));
+  box-shadow: 0 0 16px rgba(247, 203, 94, 0.42), inset 0 1px 0 rgba(255, 245, 210, 0.24);
+}
+
+.action-btn-switch {
+  right: 162px;
+  bottom: 96px;
+  width: 48px;
+  height: 48px;
+  border-color: rgba(247, 203, 94, 0.42);
+  background: radial-gradient(circle at 35% 30%, rgba(247, 203, 94, 0.12), rgba(17, 20, 26, 0.58));
+}
+
+.action-btn-switch.is-inactive {
+  opacity: 0.38;
+}
+
 .action-btn-icon {
   width: 24px;
   height: 24px;
@@ -448,6 +535,13 @@ body {
   color: var(--roll-accent);
 }
 
+.action-btn-lock .action-btn-icon,
+.action-btn-switch .action-btn-icon {
+  width: 17px;
+  height: 17px;
+  color: #f4d27c;
+}
+
 .action-btn-label {
   font-size: 11px;
   font-weight: 700;
@@ -458,6 +552,11 @@ body {
 .action-btn-heavy .action-btn-label,
 .action-btn-roll .action-btn-label {
   font-size: 10px;
+}
+
+.action-btn-lock .action-btn-label,
+.action-btn-switch .action-btn-label {
+  font-size: 9px;
 }
 
 .action-btn-kbd {
@@ -546,4 +645,14 @@ body {
 .status-toast.is-checkpoint {
   border-color: rgba(242, 191, 99, 0.68);
   color: #f9d992;
+}
+
+.status-toast.is-shield-break {
+  border-color: rgba(255, 205, 86, 0.88);
+  color: #ffe38f;
+}
+
+.status-toast.is-lock {
+  border-color: rgba(247, 203, 94, 0.65);
+  color: #fce297;
 }

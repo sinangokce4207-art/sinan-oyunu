@@ -446,6 +446,166 @@ export function createSoundEngine(config) {
     };
   }
 
+  function playShieldBlock() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+
+    // Metalik kalkan çınlaması (çift frekans)
+    for (const [freq, peak, dur] of [[980, 0.28, 0.14], [1560, 0.18, 0.10]]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.72, now + dur);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(peak, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(gain);
+      gain.connect(shaper);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+    }
+
+    // Kısa çarpışma çıtırtısı
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(1600, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.24, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(masterGain);
+    src.start(now);
+    src.stop(now + 0.07);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      nGain.disconnect();
+    };
+  }
+
+  function playShieldBreak() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = 0.30;
+
+    // 1. Tok ağır kalkan kırma bası
+    const lowOsc = ctx.createOscillator();
+    lowOsc.type = 'sawtooth';
+    lowOsc.frequency.setValueAtTime(150, now);
+    lowOsc.frequency.exponentialRampToValueAtTime(34, now + dur);
+
+    const lowFilter = ctx.createBiquadFilter();
+    lowFilter.type = 'lowpass';
+    lowFilter.frequency.setValueAtTime(1100, now);
+    lowFilter.frequency.exponentialRampToValueAtTime(180, now + dur);
+
+    const lowGain = ctx.createGain();
+    lowGain.gain.setValueAtTime(0.72, now);
+    lowGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    lowOsc.connect(lowFilter);
+    lowFilter.connect(lowGain);
+    lowGain.connect(shaper);
+    lowOsc.start(now);
+    lowOsc.stop(now + dur + 0.02);
+    lowOsc.onended = () => {
+      lowOsc.disconnect();
+      lowFilter.disconnect();
+      lowGain.disconnect();
+    };
+
+    // 2. Kırılan parça çınlamaları
+    const freqs = [1120, 820, 610];
+    freqs.forEach((f, idx) => {
+      const start = now + idx * 0.032;
+      const d = 0.16;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, start);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.55, start + d);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.18, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + d);
+
+      osc.connect(g);
+      g.connect(masterGain);
+      osc.start(start);
+      osc.stop(start + d + 0.02);
+      osc.onended = () => {
+        osc.disconnect();
+        g.disconnect();
+      };
+    });
+
+    // 3. Parçalanma gürültüsü
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const nFilter = ctx.createBiquadFilter();
+    nFilter.type = 'bandpass';
+    nFilter.frequency.setValueAtTime(2100, now);
+    nFilter.frequency.exponentialRampToValueAtTime(420, now + 0.22);
+    nFilter.Q.value = 1.0;
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.55, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+    src.connect(nFilter);
+    nFilter.connect(nGain);
+    nGain.connect(shaper);
+    src.start(now);
+    src.stop(now + 0.24);
+    src.onended = () => {
+      src.disconnect();
+      nFilter.disconnect();
+      nGain.disconnect();
+    };
+  }
+
+  function playLockOn(mode = 'lock') {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = mode === 'switch' ? 0.065 : 0.095;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    if (mode === 'clear') {
+      osc.frequency.setValueAtTime(540, now);
+      osc.frequency.exponentialRampToValueAtTime(360, now + dur);
+    } else if (mode === 'switch') {
+      osc.frequency.setValueAtTime(720, now);
+      osc.frequency.exponentialRampToValueAtTime(860, now + dur);
+    } else {
+      osc.frequency.setValueAtTime(580, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + dur);
+    }
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+  }
+
   return {
     unlock,
     playHeavyCharge,
@@ -459,5 +619,8 @@ export function createSoundEngine(config) {
     playPlayerDeath,
     playCheckpoint,
     playEnemySwing,
+    playShieldBlock,
+    playShieldBreak,
+    playLockOn,
   };
 }

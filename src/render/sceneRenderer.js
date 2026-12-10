@@ -264,7 +264,12 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
       dummyVisuals.sync(currentCombatState.dummies);
     }
     if (enemyVisuals && currentCombatState) {
-      enemyVisuals.sync(currentCombatState.enemies, debugMode, simDt);
+      enemyVisuals.sync(
+        currentCombatState.enemies,
+        debugMode,
+        simDt,
+        currentCombatState.lockOn?.targetId ?? null
+      );
     }
     if (checkpointVisuals && currentCombatState) {
       checkpointVisuals.sync(currentCombatState.checkpoints, currentCombatState.activeCheckpoint.id, rawDt);

@@ -173,7 +173,7 @@ export function resolveCircleCircleCollisions(entity, circleTargets) {
 
   for (let i = 0; i < circleTargets.length; i++) {
     const other = circleTargets[i];
-    if (other.alive === false) continue;
+    if (other.alive === false || other.sleeping === true) continue;
     resolveCircleSeparationPair(entity, other, 1, 0);
   }
 }

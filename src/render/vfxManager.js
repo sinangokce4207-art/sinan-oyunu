@@ -224,6 +224,79 @@ export function createVfxManager() {
     spawnRing(x, 1.4, z, 0x7fd4ff, 3.5, 16.5, 0.26, -Math.PI * 0.5);
   }
 
+  function spawnShieldBlock({ x, y = 10, z, dirX = 0, dirZ = 1 }) {
+    const impactY = Math.max(y * 0.52, 8);
+    impactLight.position.set(x - dirX * 4, impactY + 2, z - dirZ * 4);
+    impactLight.color.setHex(0x88d8ff);
+    lightPeakIntensity = 4.6;
+    lightDuration = 0.11;
+    lightTimer = lightDuration;
+    impactLight.intensity = lightPeakIntensity;
+
+    spawnRing(x - dirX * 2, impactY, z - dirZ * 2, 0x8fd6ff, 1.8, 10.5, 0.16, -Math.PI * 0.22);
+
+    const backAng = Math.atan2(-dirX, -dirZ);
+    for (let i = 0; i < 10; i++) {
+      const s = acquireSpark();
+      const a = backAng + (Math.random() - 0.5) * 1.9;
+      const spd = 38 + Math.random() * 44;
+
+      s.active = true;
+      s.elapsed = 0;
+      s.duration = 0.18 + Math.random() * 0.1;
+      s.gravity = 58;
+      s.baseScale = 0.85;
+      s.x = x - dirX * 2.5 + (Math.random() - 0.5) * 1.8;
+      s.y = impactY + (Math.random() - 0.5) * 2.8;
+      s.z = z - dirZ * 2.5 + (Math.random() - 0.5) * 1.8;
+      s.vx = Math.sin(a) * spd;
+      s.vy = 16 + Math.random() * 22;
+      s.vz = Math.cos(a) * spd;
+
+      s.mat.color.setHex(Math.random() > 0.4 ? 0x99dcff : 0xf0f8ff);
+      s.mat.opacity = 1;
+      s.mesh.position.set(s.x, s.y, s.z);
+      s.mesh.visible = true;
+    }
+  }
+
+  function spawnShieldBreak({ x, y = 10, z, dirX = 0, dirZ = 1 }) {
+    const impactY = Math.max(y * 0.52, 8);
+    impactLight.position.set(x - dirX * 4, impactY + 3, z - dirZ * 4);
+    impactLight.color.setHex(0xffc864);
+    lightPeakIntensity = 8.5;
+    lightDuration = 0.18;
+    lightTimer = lightDuration;
+    impactLight.intensity = lightPeakIntensity;
+
+    spawnRing(x, impactY, z, 0xffc45e, 2.8, 22, 0.28, -Math.PI * 0.38);
+    spawnRing(x, 1.5, z, 0x9ec0e0, 2.5, 19, 0.24, -Math.PI * 0.5);
+
+    const baseAng = Math.atan2(dirX, dirZ);
+    for (let i = 0; i < 22; i++) {
+      const s = acquireSpark();
+      const a = baseAng + (Math.random() - 0.5) * Math.PI * 1.6;
+      const spd = 46 + Math.random() * 62;
+
+      s.active = true;
+      s.elapsed = 0;
+      s.duration = 0.34 + Math.random() * 0.16;
+      s.gravity = 64;
+      s.baseScale = 1.35;
+      s.x = x + (Math.random() - 0.5) * 2.5;
+      s.y = impactY + (Math.random() - 0.5) * 3.5;
+      s.z = z + (Math.random() - 0.5) * 2.5;
+      s.vx = Math.sin(a) * spd;
+      s.vy = 22 + Math.random() * 34;
+      s.vz = Math.cos(a) * spd;
+
+      s.mat.color.setHex(i % 2 === 0 ? 0xffcb66 : 0x9db4cc);
+      s.mat.opacity = 1;
+      s.mesh.position.set(s.x, s.y, s.z);
+      s.mesh.visible = true;
+    }
+  }
+
   function update(rawDt, simDt) {
     // Hit-stop sırasında bile kıvılcımların anlık patlaması görünsün
     const vfxDt = Math.max(simDt, rawDt * 0.25);
@@ -292,6 +365,8 @@ export function createVfxManager() {
     spawnDefeatBurst,
     spawnRollDust,
     spawnEvadeRing,
+    spawnShieldBlock,
+    spawnShieldBreak,
     update,
     dispose,
   };

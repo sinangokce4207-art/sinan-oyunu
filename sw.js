@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sinan-stage3a-v2';
+const CACHE_NAME = 'sinan-stage3b-v1';
 
 const PRECACHE_ASSETS = [
   './',

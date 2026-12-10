@@ -17,6 +17,8 @@ export function createHud({
   onToggleCameraAngle,
   onToggleDebug,
   onCombatAction,
+  onToggleLockOn,
+  onSwitchLockTarget,
   onUserGesture,
 }) {
   const angleBtn = document.getElementById('btn-camera-angle');
@@ -46,6 +48,19 @@ export function createHud({
   const lightBtn = document.getElementById('btn-attack-light');
   const heavyBtn = document.getElementById('btn-attack-heavy');
   const rollBtn = document.getElementById('btn-roll');
+  const lockBtn = document.getElementById('btn-lock-on');
+  const switchBtn = document.getElementById('btn-lock-switch');
+
+  const lockReticle = document.createElement('div');
+  lockReticle.className = 'lock-reticle';
+  lockReticle.style.display = 'none';
+  const lockDiamond = document.createElement('div');
+  lockDiamond.className = 'lock-reticle-diamond';
+  const lockTag = document.createElement('div');
+  lockTag.className = 'lock-reticle-tag';
+  lockReticle.appendChild(lockDiamond);
+  lockReticle.appendChild(lockTag);
+  worldOverlay.appendChild(lockReticle);
 
   joystickLayer.style.setProperty('--joy-radius', `${config.controls.joystickMaxRadius}px`);
 
@@ -122,6 +137,39 @@ export function createHud({
     });
   }
 
+  function bindActionTapButton(btn, callback) {
+    if (!btn) return;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      btn.blur();
+      btn.classList.add('is-pressed');
+      onUserGesture?.();
+      callback?.();
+    });
+
+    btn.addEventListener('touchstart', (e) => {
+      e.stopPropagation();
+    }, { passive: true });
+
+    const release = (e) => {
+      e.stopPropagation();
+      btn.classList.remove('is-pressed');
+    };
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('pointerleave', release);
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      btn.blur();
+      if (e.detail === 0) {
+        onUserGesture?.();
+        callback?.();
+      }
+    });
+  }
+
   window.addEventListener('blur', () => {
     lightButtonHeld = false;
   });
@@ -129,6 +177,8 @@ export function createHud({
   bindCombatButton(lightBtn, 'light');
   bindCombatButton(heavyBtn, 'heavy');
   bindCombatButton(rollBtn, 'roll');
+  bindActionTapButton(lockBtn, onToggleLockOn);
+  bindActionTapButton(switchBtn, onSwitchLockTarget);
 
   function setCameraAngle(angleDeg) {
     angleValueEl.textContent = `${Math.round(angleDeg)}°`;
@@ -310,7 +360,8 @@ export function createHud({
     return enemyLabelPool[index];
   }
 
-  function spawnDamageNumber(worldX, worldY, worldZ, amount, isHeavy = false) {
+  function spawnDamageNumber(worldX, worldY, worldZ, amount, variant = false) {
+    const mode = typeof variant === 'string' ? variant : (variant ? 'heavy' : 'normal');
     let item = damageFloatPool.find((f) => !f.active);
     if (!item) {
       const el = document.createElement('div');
@@ -334,16 +385,18 @@ export function createHud({
     item.worldY = worldY;
     item.worldZ = worldZ;
     item.elapsed = 0;
-    item.duration = isHeavy ? 0.92 : 0.76;
+    item.duration = mode === 'heavy' || mode === 'shieldBreak' ? 0.92 : (mode === 'blocked' ? 0.62 : 0.76);
     item.driftX = (Math.random() - 0.5) * 18;
-    item.el.textContent = String(amount);
-    item.el.classList.toggle('is-heavy', Boolean(isHeavy));
+    item.el.textContent = mode === 'shieldBreak' ? `${amount}!` : String(amount);
+    item.el.classList.toggle('is-heavy', mode === 'heavy');
+    item.el.classList.toggle('is-blocked', mode === 'blocked');
+    item.el.classList.toggle('is-shield-break', mode === 'shieldBreak');
     item.el.style.display = 'block';
   }
 
   const _projOut = { x: 0, y: 0, visible: false };
 
-  function updateWorldOverlay(dummies, enemies, debugMode, projectFn, viewW, viewH, rawDt) {
+  function updateWorldOverlay(dummies, enemies, debugMode, projectFn, viewW, viewH, rawDt, lockedEnemyId = null) {
     // 1. Test kuklaları can barları
     for (let i = 0; i < dummies.length; i++) {
       const d = dummies[i];
@@ -374,18 +427,28 @@ export function createHud({
       bar.lag.style.transform = `scaleX(${bar.lagRatio.toFixed(4)})`;
     }
 
-    // 2. Düşman can barları (sadece hasar aldıktan sonra görünür) ve hata ayıklama durum etiketleri
+    // 2. Düşman can barları, hata ayıklama etiketleri ve odaklanma hedef nişangâhı
+    let lockedEnemy = null;
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       const bar = ensureEnemyBar(i);
       const dbgLabel = ensureEnemyDebugLabel(i);
 
-      const showBar = e.alive && e.hasTakenDamage && e.hp < e.maxHp;
+      if (lockedEnemyId && e.id === lockedEnemyId && e.alive && !e.sleeping) {
+        lockedEnemy = e;
+      }
+
+      const showBar = !e.sleeping && e.alive && e.hasTakenDamage && e.hp < e.maxHp;
       const showDbg = Boolean(debugMode && (e.alive || e.state === 'dying'));
 
-      if (showBar || showDbg) {
-        projectFn(e.x, e.height + 3.6, e.z, _projOut);
+      if (!showBar && !showDbg) {
+        bar.root.style.display = 'none';
+        if (!e.alive || !e.hasTakenDamage) bar.lagRatio = 1;
+        dbgLabel.style.display = 'none';
+        continue;
       }
+
+      projectFn(e.x, e.height + 3.6, e.z, _projOut);
 
       if (showBar && _projOut.visible) {
         const hpRatio = clamp(e.hp / Math.max(e.maxHp, 1), 0, 1);
@@ -405,7 +468,15 @@ export function createHud({
 
       if (showDbg && _projOut.visible) {
         const yOffset = showBar ? -12 : -2;
-        const labelText = ENEMY_STATE_LABELS[e.state] || e.state;
+        let labelText;
+        if (e.sleeping) {
+          labelText = `${e.name} · Uyuyor`;
+        } else {
+          const shieldTag = e.hasShield ? (e.shieldBroken ? ' [Kırık]' : ' [Kalkan]') : '';
+          const slotTag = e.hasAttackToken ? ' ★' : '';
+          const stateText = ENEMY_STATE_LABELS[e.state] || e.state;
+          labelText = `${e.name}${shieldTag} · ${stateText}${slotTag}`;
+        }
         if (dbgLabel.textContent !== labelText) {
           dbgLabel.textContent = labelText;
         }
@@ -414,6 +485,33 @@ export function createHud({
       } else {
         dbgLabel.style.display = 'none';
       }
+    }
+
+    // Odak butonu & hedef nişangâhı güncellemesi
+    const hasLock = Boolean(lockedEnemy);
+    if (lockBtn) {
+      lockBtn.classList.toggle('is-locked-active', hasLock);
+      lockBtn.setAttribute('aria-pressed', hasLock ? 'true' : 'false');
+    }
+    if (switchBtn) {
+      switchBtn.classList.toggle('is-inactive', !hasLock);
+    }
+
+    if (lockedEnemy) {
+      projectFn(lockedEnemy.x, lockedEnemy.height * 0.56, lockedEnemy.z, _projOut);
+      if (_projOut.visible) {
+        const shieldNote = lockedEnemy.hasShield && !lockedEnemy.shieldBroken ? ' · Kalkanlı' : '';
+        const tagText = `${lockedEnemy.name}${shieldNote}`;
+        if (lockTag.textContent !== tagText) {
+          lockTag.textContent = tagText;
+        }
+        lockReticle.style.display = 'flex';
+        lockReticle.style.transform = `translate3d(${_projOut.x.toFixed(1)}px, ${_projOut.y.toFixed(1)}px, 0) translate(-50%, -12px)`;
+      } else {
+        lockReticle.style.display = 'none';
+      }
+    } else {
+      lockReticle.style.display = 'none';
     }
 
     // 3. Uçan hasar sayıları
@@ -450,7 +548,7 @@ export function createHud({
   function showToast(text, variant = 'checkpoint', durationSec = 1.4) {
     if (!statusToast) return;
     statusToast.textContent = text;
-    statusToast.classList.remove('is-evade', 'is-checkpoint');
+    statusToast.classList.remove('is-evade', 'is-checkpoint', 'is-shield-break', 'is-lock');
     if (variant) statusToast.classList.add(`is-${variant}`);
     statusToast.classList.add('is-visible');
     toastTimer = durationSec;

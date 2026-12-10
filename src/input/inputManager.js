@@ -12,6 +12,8 @@ export function createInputManager({
   onToggleDebug,
   onZoomDelta,
   onCombatAction,
+  onToggleLockOn,
+  onSwitchLockTarget,
   onUserGesture,
 }) {
   const keys = new Set();
@@ -117,6 +119,9 @@ export function createInputManager({
       if (event.button === 0) {
         leftMouseHeld = true;
         onCombatAction?.('light');
+      } else if (event.button === 1) {
+        event.preventDefault();
+        onToggleLockOn?.();
       } else if (event.button === 2) {
         event.preventDefault();
         onCombatAction?.('heavy');
@@ -252,6 +257,24 @@ export function createInputManager({
 
     if (code === 'KeyC' && !event.repeat) {
       onToggleCameraAngle?.();
+      return;
+    }
+
+    if (code === 'KeyQ' && !event.repeat) {
+      onToggleLockOn?.();
+      return;
+    }
+
+    if (code === 'Tab') {
+      event.preventDefault();
+      if (!event.repeat) {
+        onSwitchLockTarget?.();
+      }
+      return;
+    }
+
+    if (code === 'KeyE' && !event.repeat) {
+      onSwitchLockTarget?.();
       return;
     }
 
