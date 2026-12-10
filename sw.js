@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sinan-stage1-v3';
+const CACHE_NAME = 'sinan-stage2-v1';
 
 const PRECACHE_ASSETS = [
   './',
@@ -13,9 +13,12 @@ const PRECACHE_ASSETS = [
   './vendor/three/three.core.js',
   './src/config.js',
   './src/main.js',
+  './src/audio/soundEngine.js',
   './src/game/worldLogic.js',
+  './src/game/combatLogic.js',
   './src/input/inputManager.js',
   './src/render/characterVisual.js',
+  './src/render/dummyVisual.js',
   './src/render/cameraController.js',
   './src/render/sceneRenderer.js',
   './src/ui/hud.js',

@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three/three.module.js';
 import { createCharacterVisual } from './characterVisual.js';
+import { createDummyVisuals } from './dummyVisual.js';
 
 // Sahne kurulumu: tek bir düzlem üzerinde shader tabanlı anti-aliased 100/1000 ızgarası,
 // mesafe referans kutuları (500, 2000, 5000), test engelleri, takipçi gölge ışığı ve karakter.
@@ -149,7 +150,7 @@ function createColliderMeshes(colliders) {
   return { group, disposables };
 }
 
-export function createSceneRenderer(canvas, config, worldState) {
+export function createSceneRenderer(canvas, config, worldState, combatState = null) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
@@ -204,10 +205,16 @@ export function createSceneRenderer(canvas, config, worldState) {
   );
   scene.add(colliderGroup);
 
+  // Test kuklaları
+  const dummyVisuals = combatState ? createDummyVisuals(combatState.dummies) : null;
+  if (dummyVisuals) {
+    scene.add(dummyVisuals.group);
+  }
+
   // Karakter görseli
   const characterVisual = createCharacterVisual(config);
   scene.add(characterVisual.group);
-  characterVisual.sync(worldState.character);
+  characterVisual.sync(worldState.character, combatState);
 
   const texelWorldSize = (frustumHalf * 2) / config.renderer.shadowMapSize;
 
@@ -216,8 +223,11 @@ export function createSceneRenderer(canvas, config, worldState) {
     renderer.setSize(width, height, false);
   }
 
-  function render(camera, characterState) {
-    characterVisual.sync(characterState);
+  function render(camera, characterState, currentCombatState = null) {
+    characterVisual.sync(characterState, currentCombatState);
+    if (dummyVisuals && currentCombatState) {
+      dummyVisuals.sync(currentCombatState.dummies, camera);
+    }
 
     // Gölge titremesini önlemek için gölge hedefini texel adımlarına yuvarla
     const snapX = Math.round(characterState.x / texelWorldSize) * texelWorldSize;
@@ -230,6 +240,7 @@ export function createSceneRenderer(canvas, config, worldState) {
 
   function dispose() {
     characterVisual.dispose();
+    dummyVisuals?.dispose();
     groundMesh.geometry.dispose();
     groundMesh.material.dispose();
     for (const item of colliderDisposables) {

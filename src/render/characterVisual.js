@@ -94,6 +94,38 @@ export function createCharacterVisual(config) {
   visorMesh.castShadow = true;
   group.add(visorMesh);
 
+  // Kılıç tutucu pivot (sağ omuz/el hizası) ve placeholder uzun kılıç kutusu
+  const swordPivot = new THREE.Group();
+  swordPivot.position.set(0, height * 0.56, 0);
+  group.add(swordPivot);
+
+  const swordGeo = new THREE.BoxGeometry(1.15, 1.35, 13.5);
+  const swordMat = new THREE.MeshStandardMaterial({
+    color: 0xc8d0de,
+    roughness: 0.35,
+    metalness: 0.65,
+  });
+  const swordMesh = new THREE.Mesh(swordGeo, swordMat);
+  swordMesh.position.set(radius + 1.1, 0, 5.8);
+  swordMesh.castShadow = true;
+  swordPivot.add(swordMesh);
+
+  // Kılıç savurma izi (arc trail)
+  const arcGeo = new THREE.RingGeometry(radius + 2.2, radius + 12.2, 24, 1, -Math.PI * 0.38, Math.PI * 0.76);
+  const arcMat = new THREE.MeshBasicMaterial({
+    color: characterFrontColor,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const arcTrailMesh = new THREE.Mesh(arcGeo, arcMat);
+  arcTrailMesh.rotation.x = -Math.PI * 0.5;
+  arcTrailMesh.rotation.z = Math.PI * 0.5; // +Z ileri yönüne hizala
+  arcTrailMesh.position.y = height * 0.55;
+  arcTrailMesh.visible = false;
+  group.add(arcTrailMesh);
+
   // Yumuşak zemin temas gölgesi
   const shadowTex = createContactShadowTexture();
   const contactGeo = new THREE.CircleGeometry(radius * 1.45, 24);
@@ -107,9 +139,57 @@ export function createCharacterVisual(config) {
   contactMesh.position.y = 0.08;
   group.add(contactMesh);
 
-  function sync(characterState) {
+  function sync(characterState, combatState = null) {
     group.position.set(characterState.x, 0, characterState.z);
     group.rotation.y = characterState.yaw;
+
+    // Dokunulmazlık (i-frame) sırasında hafifçe yanıp sönme
+    if (combatState && combatState.dodge.invulnerable) {
+      const blink = Math.sin(combatState.dodge.elapsedMs * 0.08) > 0;
+      bodyMat.transparent = true;
+      bodyMat.opacity = blink ? 0.42 : 0.85;
+    } else {
+      bodyMat.transparent = false;
+      bodyMat.opacity = 1;
+    }
+
+    // Kılıç ve savurma izi animasyonu
+    const atk = combatState ? combatState.attack : null;
+    if (!atk || atk.phase === 'idle') {
+      swordPivot.rotation.y = -0.35;
+      swordPivot.rotation.x = 0.15;
+      arcTrailMesh.visible = false;
+      arcMat.opacity = 0;
+      return;
+    }
+
+    const t = Math.min(1, atk.phaseElapsedMs / Math.max(1, atk.phaseDurationMs));
+    const dirSign = atk.comboIndex % 2 === 1 ? -1 : 1;
+    const isHeavy = atk.kind === 'heavy';
+    const sweepSpan = isHeavy ? 1.55 : 1.25;
+
+    if (atk.phase === 'windup') {
+      swordPivot.rotation.y = -dirSign * (0.35 + sweepSpan * 0.65 * t);
+      swordPivot.rotation.x = isHeavy ? -0.35 * t : 0;
+      arcTrailMesh.visible = false;
+    } else if (atk.phase === 'active') {
+      const swing = -sweepSpan + sweepSpan * 2 * t;
+      swordPivot.rotation.y = dirSign * swing;
+      swordPivot.rotation.x = 0;
+      arcTrailMesh.visible = true;
+      arcMat.color.setHex(isHeavy ? 0xffe094 : characterFrontColor);
+      arcMat.opacity = 0.62 * (1 - t * 0.35);
+    } else {
+      // recovery
+      swordPivot.rotation.y = dirSign * sweepSpan * (1 - t * 0.65);
+      swordPivot.rotation.x = 0.15 * t;
+      if (t < 0.45) {
+        arcTrailMesh.visible = true;
+        arcMat.opacity = 0.35 * (1 - t / 0.45);
+      } else {
+        arcTrailMesh.visible = false;
+      }
+    }
   }
 
   function dispose() {
@@ -121,6 +201,10 @@ export function createCharacterVisual(config) {
     crestGeo.dispose();
     visorGeo.dispose();
     frontMat.dispose();
+    swordGeo.dispose();
+    swordMat.dispose();
+    arcGeo.dispose();
+    arcMat.dispose();
     contactGeo.dispose();
     contactMat.dispose();
     shadowTex.dispose();

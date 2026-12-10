@@ -5,11 +5,17 @@ function clamp(v, min, max) {
   return v < min ? min : (v > max ? max : v);
 }
 
-export function createInputManager({ canvas, config, onToggleCameraAngle, onZoomDelta }) {
+export function createInputManager({ canvas, config, onToggleCameraAngle, onZoomDelta, actionButtons = null }) {
   const keys = new Set();
 
   // Dokunma durumları: pointerId -> { x, y, startX, startY }
   const activeTouches = new Map();
+
+  const pendingActions = {
+    lightPressed: false,
+    heavyPressed: false,
+    dodgePressed: false,
+  };
 
   const joystick = {
     pointerId: null,
@@ -210,6 +216,22 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
       return;
     }
 
+    if (code === 'KeyJ' && !event.repeat) {
+      pendingActions.lightPressed = true;
+      return;
+    }
+
+    if (code === 'KeyK' && !event.repeat) {
+      pendingActions.heavyPressed = true;
+      return;
+    }
+
+    if (code === 'Space' && !event.repeat) {
+      event.preventDefault();
+      pendingActions.dodgePressed = true;
+      return;
+    }
+
     if (
       code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD' ||
       code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight'
@@ -217,6 +239,36 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
       keys.add(code);
     }
   }
+
+  function bindActionButton(el, actionKey) {
+    if (!el) return null;
+    const onDown = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      pendingActions[actionKey] = true;
+      el.classList.add('is-pressed');
+    };
+    const onUp = (event) => {
+      event.stopPropagation();
+      el.classList.remove('is-pressed');
+    };
+    el.addEventListener('pointerdown', onDown, { passive: false });
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+    el.addEventListener('pointerleave', onUp);
+    return () => {
+      el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+      el.removeEventListener('pointerleave', onUp);
+    };
+  }
+
+  const unbindButtons = [
+    bindActionButton(actionButtons?.attack, 'lightPressed'),
+    bindActionButton(actionButtons?.heavy, 'heavyPressed'),
+    bindActionButton(actionButtons?.dodge, 'dodgePressed'),
+  ].filter(Boolean);
 
   function onKeyUp(event) {
     keys.delete(event.code);
@@ -290,6 +342,18 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
     };
   }
 
+  function consumeActionInputs() {
+    const snapshot = {
+      lightPressed: pendingActions.lightPressed,
+      heavyPressed: pendingActions.heavyPressed,
+      dodgePressed: pendingActions.dodgePressed,
+    };
+    pendingActions.lightPressed = false;
+    pendingActions.heavyPressed = false;
+    pendingActions.dodgePressed = false;
+    return snapshot;
+  }
+
   function dispose() {
     canvas.removeEventListener('pointerdown', onPointerDown);
     window.removeEventListener('pointermove', onPointerMove);
@@ -300,10 +364,12 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', clearInputs);
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    for (const unbind of unbindButtons) unbind();
   }
 
   return {
     getMoveVector,
+    consumeActionInputs,
     getJoystickVisualState,
     dispose,
   };

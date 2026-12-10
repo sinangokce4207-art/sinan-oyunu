@@ -27,13 +27,25 @@ export function createCameraController(config, aspect) {
   let followZ = config.character.spawnZ;
   const lookY = config.character.height * 0.5;
 
+  let shakeIntensity = 0;
+  let shakeOffsetX = 0;
+  let shakeOffsetY = 0;
+
   function applyTransform() {
     const rad = THREE.MathUtils.degToRad(currentAngleDeg);
     const offsetY = currentDistance * Math.sin(rad);
     const offsetZ = currentDistance * Math.cos(rad);
 
-    camera.position.set(followX, lookY + offsetY, followZ + offsetZ);
-    camera.lookAt(followX, lookY, followZ);
+    camera.position.set(
+      followX + shakeOffsetX,
+      lookY + offsetY + shakeOffsetY,
+      followZ + offsetZ
+    );
+    camera.lookAt(followX + shakeOffsetX, lookY + shakeOffsetY * 0.5, followZ);
+  }
+
+  function addShake(intensity) {
+    shakeIntensity = Math.max(shakeIntensity, intensity);
   }
 
   function toggleAngle() {
@@ -65,6 +77,16 @@ export function createCameraController(config, aspect) {
       followZ += (targetZ - followZ) * followAlpha;
       currentAngleDeg += (targetAngleDeg - currentAngleDeg) * angleAlpha;
       currentDistance += (targetDistance - currentDistance) * zoomAlpha;
+
+      if (shakeIntensity > 0.01) {
+        shakeOffsetX = (Math.random() * 2 - 1) * shakeIntensity;
+        shakeOffsetY = (Math.random() * 2 - 1) * shakeIntensity * 0.7;
+        shakeIntensity *= Math.exp(-config.combat.cameraShake.decayRate * dt);
+      } else {
+        shakeIntensity = 0;
+        shakeOffsetX = 0;
+        shakeOffsetY = 0;
+      }
     }
 
     applyTransform();
@@ -84,6 +106,7 @@ export function createCameraController(config, aspect) {
 
   return {
     camera,
+    addShake,
     toggleAngle,
     adjustZoom,
     resize,

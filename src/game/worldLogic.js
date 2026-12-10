@@ -130,7 +130,7 @@ function resolveCircleAabbCollisions(character, colliders) {
   }
 }
 
-export function stepWorld(worldState, inputMove, dt, config) {
+export function stepWorld(worldState, inputMove, dt, config, combatState = null) {
   if (dt <= 0) return;
 
   const char = worldState.character;
@@ -146,12 +146,36 @@ export function stepWorld(worldState, inputMove, dt, config) {
   const moveMag = Math.min(rawMag, 1);
   char.moveMagnitude = moveMag;
 
-  // Ekran yukarı (my > 0) => dünya -Z yönü (kameranın baktığı yön).
-  const speed = config.character.moveSpeed;
-  char.vx = mx * speed;
-  char.vz = -my * speed;
+  const isDodging = Boolean(combatState && combatState.dodge.active);
+  const atkPhase = combatState ? combatState.attack.phase : 'idle';
+  const isAttacking = atkPhase !== 'idle';
 
-  if (moveMag > 1e-4) {
+  if (isDodging) {
+    const dodgeSpeed = config.dodge.distance / (config.dodge.durationMs / 1000);
+    char.vx = combatState.dodge.dirX * dodgeSpeed;
+    char.vz = combatState.dodge.dirZ * dodgeSpeed;
+  } else {
+    const speedScale = isAttacking ? config.combat.attackMoveSpeedRatio : 1;
+    const speed = config.character.moveSpeed * speedScale;
+    // Ekran yukarı (my > 0) => dünya -Z yönü (kameranın baktığı yön).
+    char.vx = mx * speed;
+    char.vz = -my * speed;
+  }
+
+  const activeColliders = combatState
+    ? worldState.colliders.concat(
+        combatState.dummies
+          .filter((d) => d.alive)
+          .map((d) => ({
+            minX: d.x - d.radius,
+            maxX: d.x + d.radius,
+            minZ: d.z - d.radius,
+            maxZ: d.z + d.radius,
+          }))
+      )
+    : worldState.colliders;
+
+  if (isDodging || moveMag > 1e-4) {
     const stepDistance = Math.hypot(char.vx * dt, char.vz * dt);
     const maxStep = Math.max(char.radius * 0.45, 0.5);
     const substeps = Math.max(1, Math.ceil(stepDistance / maxStep));
@@ -161,19 +185,22 @@ export function stepWorld(worldState, inputMove, dt, config) {
       char.x += char.vx * subDt;
       char.z += char.vz * subDt;
 
-      resolveCircleAabbCollisions(char, worldState.colliders);
+      resolveCircleAabbCollisions(char, activeColliders);
 
       char.x = clamp(char.x, worldState.bounds.minX, worldState.bounds.maxX);
       char.z = clamp(char.z, worldState.bounds.minZ, worldState.bounds.maxZ);
     }
 
-    // Karakter lokal +Z yönü ön işaretini taşır: atan2(vx, vz) bu ekseni hareket yönüne hizalar.
-    const targetYaw = Math.atan2(char.vx, char.vz);
-    const deltaYaw = normalizeAngleDelta(targetYaw - char.yaw);
-    const turnAlpha = 1 - Math.exp(-config.character.turnSpeed * dt);
-    char.yaw += deltaYaw * turnAlpha;
+    // Saldırı sırasında sadece hazırlık (windup) evresinde dönebilir; yuvarlanmada dönemez.
+    const canTurn = !isDodging && (!isAttacking || atkPhase === 'windup');
+    if (canTurn && moveMag > 1e-4) {
+      const targetYaw = Math.atan2(char.vx, char.vz);
+      const deltaYaw = normalizeAngleDelta(targetYaw - char.yaw);
+      const turnAlpha = 1 - Math.exp(-config.character.turnSpeed * dt);
+      char.yaw += deltaYaw * turnAlpha;
+    }
   } else {
-    resolveCircleAabbCollisions(char, worldState.colliders);
+    resolveCircleAabbCollisions(char, activeColliders);
     char.x = clamp(char.x, worldState.bounds.minX, worldState.bounds.maxX);
     char.z = clamp(char.z, worldState.bounds.minZ, worldState.bounds.maxZ);
   }

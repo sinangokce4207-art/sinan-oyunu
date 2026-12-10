@@ -44,11 +44,32 @@
       <span class="hud-chip-label">FPS</span>
       <span id="fps-value" class="hud-chip-value">--</span>
     </button>
+
+    <div id="stamina-bar-wrap" class="stamina-wrap" aria-label="Stamina">
+      <div id="stamina-fill" class="stamina-fill"></div>
+    </div>
   </div>
+
+  <div id="floating-damage-layer" class="floating-damage-layer" aria-hidden="true"></div>
 
   <div id="joystick-layer" class="joystick-layer" aria-hidden="true">
     <div id="joystick-base" class="joystick-base"></div>
     <div id="joystick-knob" class="joystick-knob"></div>
+  </div>
+
+  <div id="action-pad" class="action-pad" data-ui="true">
+    <button id="btn-heavy" class="action-btn action-btn-heavy" type="button" aria-label="Ağır Saldırı (K)">
+      <span class="action-btn-text">Ağır</span>
+      <kbd class="action-btn-kbd">K</kbd>
+    </button>
+    <button id="btn-dodge" class="action-btn action-btn-dodge" type="button" aria-label="Yuvarlan (Boşluk)">
+      <span class="action-btn-text">Yuvarlan</span>
+      <kbd class="action-btn-kbd">␣</kbd>
+    </button>
+    <button id="btn-attack" class="action-btn action-btn-attack" type="button" aria-label="Saldırı (J)">
+      <span class="action-btn-text">Saldırı</span>
+      <kbd class="action-btn-kbd">J</kbd>
+    </button>
   </div>
 
   <script type="module" src="./src/main.js"></script>
