@@ -1,0 +1,97 @@
+const CACHE_NAME = 'sinan-stage1-v3';
+
+const PRECACHE_ASSETS = [
+  './',
+  './index.html',
+  './styles.css',
+  './manifest.webmanifest',
+  './icons/icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
+  './vendor/three/three.module.js',
+  './vendor/three/three.core.js',
+  './src/config.js',
+  './src/main.js',
+  './src/game/worldLogic.js',
+  './src/input/inputManager.js',
+  './src/render/characterVisual.js',
+  './src/render/cameraController.js',
+  './src/render/sceneRenderer.js',
+  './src/ui/hud.js',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
+      )
+      .then(() => self.clients.claim())
+  );
+});
+
+function isStaticAsset(pathname) {
+  return pathname.includes('/vendor/') || pathname.includes('/icons/');
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/sw.js')) return;
+
+  // Ağır/statik dosyalar (Three.js, ikonlar) önbellek öncelikli;
+  // uygulama kodu ve HTML çevrimiçiyken güncel kalmak için ağ öncelikli, çevrimdışında önbellekten döner.
+  if (isStaticAsset(url.pathname)) {
+    event.respondWith(
+      caches.match(request, { ignoreSearch: true }).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response && response.status === 200 && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  event.respondWith(
+    fetch(request)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+          const copy = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return networkResponse;
+      })
+      .catch(() =>
+        caches.match(request, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          if (request.mode === 'navigate') {
+            return caches.match('./index.html');
+          }
+          return Response.error();
+        })
+      )
+  );
+});

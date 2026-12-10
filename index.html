@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#11141a" />
+  <meta name="description" content="2.5D karanlık fantezi aksiyon oyunu — Aşama 1 oynanabilir test dünyası" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Sinan — Test Dünyası (Aşama 1)</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="game-canvas" aria-label="Oyun alanı"></canvas>
+
+  <div id="hud-top-left" class="hud-top-left" data-ui="true">
+    <button
+      id="btn-camera-angle"
+      class="hud-chip"
+      type="button"
+      aria-label="Kamera açısını değiştir (C)"
+      title="Kamera açısını değiştir (C)"
+    >
+      <svg class="hud-chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+        <circle cx="12" cy="13" r="4" />
+      </svg>
+      <span id="camera-angle-value">56°</span>
+      <kbd class="hud-chip-kbd">C</kbd>
+    </button>
+
+    <button
+      id="btn-fps-toggle"
+      class="hud-chip"
+      type="button"
+      aria-pressed="true"
+      aria-label="FPS göstergesini aç veya kapat"
+      title="FPS göstergesini aç/kapat"
+    >
+      <span class="hud-chip-label">FPS</span>
+      <span id="fps-value" class="hud-chip-value">--</span>
+    </button>
+  </div>
+
+  <div id="joystick-layer" class="joystick-layer" aria-hidden="true">
+    <div id="joystick-base" class="joystick-base"></div>
+    <div id="joystick-knob" class="joystick-knob"></div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
