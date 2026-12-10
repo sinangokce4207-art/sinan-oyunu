@@ -14,7 +14,7 @@ export function createCheckpointVisuals(config, checkpoints) {
 
   const entries = checkpoints.map((cp) => {
     const root = new THREE.Group();
-    root.position.set(cp.x, 0, cp.z);
+    root.position.set(cp.x, cp.y || 0, cp.z);
     group.add(root);
 
     const cubeMat = new THREE.MeshStandardMaterial({

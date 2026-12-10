@@ -1,17 +1,19 @@
 import { roadCenterX, roadHalfWidth } from '../game/levelData.js';
 
-// Hata ayıklama F2 üstten harita görünümü:
-// - Duvarlar, bölgeler, etkileşimli nesneler, kontrol noktaları, düşmanlar ve oyuncu yönünü düz 2B planda çizer.
+// Hata ayıklama F2 üstten harita görünümü (Aşama 4A + 4B tam bölge planı):
+// - Savaş alanı, S-yol, yan yol, dış kısayol patikası, surlu şehir, ev blokları,
+//   pazar meydanı (kafesler/tezgâhlar), kısayol kapısı, kale rampası, sis kapısı,
+//   boss arenası, kontrol noktaları, düşmanlar, boss ve oyuncu yönünü çizer.
 
 export function createMapOverlay({ canvas, panel, config }) {
   const ctx = canvas ? canvas.getContext('2d') : null;
   let visible = Boolean(config.debug.mapVisibleByDefault);
 
-  // Tüm aktif seviye alanını (Yan Yol x=-1180 .. Savaş Alanı x=+860, Şehir Kapısı z=-1360 .. Güney z=+2080) kaplar
-  const VIEW_MIN_X = -1300;
-  const VIEW_MAX_X = 960;
-  const VIEW_MIN_Z = -1420;
-  const VIEW_MAX_Z = 2160;
+  // Tüm Bölüm 1 haritasını (Batı x=-1320 .. Doğu x=+1320, Kale Kuzey z=-4420 .. Savaş Alanı Güney z=+2120) kaplar
+  const VIEW_MIN_X = -1320;
+  const VIEW_MAX_X = 1320;
+  const VIEW_MIN_Z = -4420;
+  const VIEW_MAX_Z = 2120;
   const VIEW_W = VIEW_MAX_X - VIEW_MIN_X;
   const VIEW_D = VIEW_MAX_Z - VIEW_MIN_Z;
 
@@ -49,7 +51,7 @@ export function createMapOverlay({ canvas, panel, config }) {
     ctx.fillStyle = '#0c0f15';
     ctx.fillRect(0, 0, rectW, rectH);
 
-    const pad = 10;
+    const pad = 8;
     const scale = Math.min((rectW - pad * 2) / VIEW_W, (rectH - pad * 2) / VIEW_D);
     const offsetX = (rectW - VIEW_W * scale) * 0.5;
     const offsetY = (rectH - VIEW_D * scale) * 0.5;
@@ -63,9 +65,62 @@ export function createMapOverlay({ canvas, panel, config }) {
       const rd = level.zones.road;
       const cpZ = level.zones.camp;
       const sd = level.zones.sidePath;
+      const sp = level.zones.shortcutPath;
       const fc = level.zones.gateForecourt;
+      const city = level.zones.city;
+      const ave = level.zones.mainAvenue;
+      const mkt = level.zones.marketSquare;
+      const castle = level.zones.castle;
+      const arena = level.zones.bossArena;
 
-      // 1) Bölge zemin poligonları
+      // 1A) Şehir, Ana Cadde, Pazar Meydanı, Kale ve Boss Arenası zeminleri
+      if (city) {
+        ctx.fillStyle = 'rgba(60, 64, 74, 0.72)';
+        ctx.fillRect(
+          toPxX(city.x - city.width * 0.5),
+          toPxY(city.z - city.depth * 0.5),
+          city.width * scale,
+          city.depth * scale
+        );
+      }
+      if (ave) {
+        ctx.fillStyle = 'rgba(84, 90, 102, 0.78)';
+        ctx.fillRect(
+          toPxX(ave.x - ave.width * 0.5),
+          toPxY(ave.z - ave.depth * 0.5),
+          ave.width * scale,
+          ave.depth * scale
+        );
+      }
+      if (mkt) {
+        ctx.fillStyle = 'rgba(94, 83, 70, 0.82)';
+        ctx.fillRect(
+          toPxX(mkt.x - mkt.width * 0.5),
+          toPxY(mkt.z - mkt.depth * 0.5),
+          mkt.width * scale,
+          mkt.depth * scale
+        );
+      }
+      if (castle) {
+        ctx.fillStyle = 'rgba(54, 58, 70, 0.82)';
+        ctx.fillRect(
+          toPxX(castle.x - castle.width * 0.5),
+          toPxY(castle.z - castle.depth * 0.5),
+          castle.width * scale,
+          castle.depth * scale
+        );
+      }
+      if (arena) {
+        ctx.fillStyle = 'rgba(78, 86, 102, 0.88)';
+        ctx.fillRect(
+          toPxX(arena.x - arena.width * 0.5),
+          toPxY(arena.z - arena.depth * 0.5),
+          arena.width * scale,
+          arena.depth * scale
+        );
+      }
+
+      // 1B) Savaş alanı, yan yol, dış kısayol patikası, S-kıvrımlı yol, kamp
       ctx.fillStyle = 'rgba(72, 61, 50, 0.72)';
       ctx.fillRect(
         toPxX(bf.x - bf.width * 0.5),
@@ -74,7 +129,6 @@ export function createMapOverlay({ canvas, panel, config }) {
         bf.depth * scale
       );
 
-      // Yan yol & açıklık
       ctx.fillStyle = 'rgba(62, 58, 52, 0.75)';
       ctx.fillRect(
         toPxX(sd.xEnd),
@@ -89,7 +143,16 @@ export function createMapOverlay({ canvas, panel, config }) {
         sd.clearing.depth * scale
       );
 
-      // S-kıvrımlı Ana Yol poligonu
+      if (sp) {
+        ctx.fillStyle = 'rgba(72, 76, 88, 0.78)';
+        ctx.fillRect(
+          toPxX(sp.x - sp.width * 0.5),
+          toPxY(sp.z - sp.depth * 0.5),
+          sp.width * scale,
+          sp.depth * scale
+        );
+      }
+
       ctx.fillStyle = 'rgba(74, 80, 92, 0.78)';
       ctx.beginPath();
       const segs = 36;
@@ -107,7 +170,6 @@ export function createMapOverlay({ canvas, panel, config }) {
       ctx.closePath();
       ctx.fill();
 
-      // Kamp & Şehir kapısı önü
       ctx.fillStyle = 'rgba(92, 76, 58, 0.65)';
       ctx.beginPath();
       ctx.ellipse(
@@ -129,45 +191,88 @@ export function createMapOverlay({ canvas, panel, config }) {
         fc.depth * scale
       );
 
+      // Kale rampa basamak çizgisi
+      if (level.elevation) {
+        const el = level.elevation;
+        ctx.fillStyle = 'rgba(130, 140, 160, 0.52)';
+        ctx.fillRect(
+          toPxX(-120),
+          toPxY(el.rampEndZ),
+          240 * scale,
+          (el.rampStartZ - el.rampEndZ) * scale
+        );
+      }
+
       // Bölge etiketleri
-      ctx.fillStyle = 'rgba(232, 226, 213, 0.44)';
-      ctx.font = '700 8px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(232, 226, 213, 0.48)';
+      ctx.font = '700 7px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('SAVAŞ ALANI', toPxX(0), toPxY(1560));
-      ctx.fillText('KAMP', toPxX(0), toPxY(-200) - 8);
-      ctx.fillText('YAN YOL', toPxX(-980), toPxY(265));
-      ctx.fillText('KAPI', toPxX(0), toPxY(-1360));
+      ctx.fillText('SAVAŞ ALANI', toPxX(0), toPxY(1640));
+      ctx.fillText('KAMP', toPxX(0), toPxY(-200) - 4);
+      ctx.fillText('PAZAR', toPxX(0), toPxY(-2580));
+      ctx.fillText('ŞEHİR', toPxX(-650), toPxY(-1420));
+      ctx.fillText('BOSS', toPxX(0), toPxY(-4140));
     }
 
-    // 2) Duvarlar ve engeller (worldState.colliders)
+    // 2) Duvarlar, ev blokları ve açık/kapalı kapılar
     for (let i = 0; i < worldState.colliders.length; i++) {
       const b = worldState.colliders[i];
-      if (b.kind === 'gate') ctx.fillStyle = '#adb7c8';
-      else if (b.kind === 'wall') ctx.fillStyle = '#7c8496';
-      else if (b.kind === 'tent' || b.kind === 'cart' || b.kind === 'hut') ctx.fillStyle = '#8b735a';
-      else if (b.kind === 'tree_trunk') ctx.fillStyle = '#6b5744';
-      else ctx.fillStyle = '#686e7c';
+      if (b.enabled === false) continue;
+
+      if (b.kind === 'fog_gate') {
+        ctx.fillStyle = '#a8ddff';
+      } else if (b.kind === 'shortcut_door') {
+        ctx.fillStyle = '#d89b44';
+      } else if (b.kind === 'gate') {
+        ctx.fillStyle = '#adb7c8';
+      } else if (b.kind === 'house') {
+        ctx.fillStyle = '#5f6473';
+      } else if (b.kind === 'wall') {
+        ctx.fillStyle = '#7e8698';
+      } else if (b.kind === 'cage') {
+        ctx.fillStyle = '#8b96ab';
+      } else if (b.kind === 'stall' || b.kind === 'platform') {
+        ctx.fillStyle = '#997a58';
+      } else if (b.kind === 'tent' || b.kind === 'cart' || b.kind === 'hut') {
+        ctx.fillStyle = '#8b735a';
+      } else if (b.kind === 'tree_trunk') {
+        ctx.fillStyle = '#6b5744';
+      } else {
+        ctx.fillStyle = '#686e7c';
+      }
 
       ctx.fillRect(
         toPxX(b.minX),
         toPxY(b.minZ),
-        Math.max(1.5, b.width * scale),
-        Math.max(1.5, b.depth * scale)
+        Math.max(1.2, b.width * scale),
+        Math.max(1.2, b.depth * scale)
       );
     }
 
-    // 3) Etkileşim nesneleri (Kılıç / Sandık)
+    // Açık Sis Kapısı işareti (arena kilitli değilken bile görünür parıltı)
+    const bs = combatState.bossState;
+    if (bs?.arena?.fogVisible && !bs.arena.locked) {
+      const ar = bs.arena;
+      ctx.strokeStyle = 'rgba(170, 224, 255, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(toPxX(-ar.gateWidth * 0.48), toPxY(ar.gateZ));
+      ctx.lineTo(toPxX(ar.gateWidth * 0.48), toPxY(ar.gateZ));
+      ctx.stroke();
+    }
+
+    // 3) Etkileşim nesneleri (Kılıç / Sandık / Kısayol Kolu)
     for (let i = 0; i < combatState.interactables.length; i++) {
       const it = combatState.interactables[i];
       if (it.consumed) continue;
       const ix = toPxX(it.x);
       const iy = toPxY(it.z);
 
-      ctx.fillStyle = it.type === 'weapon_pickup' ? '#ffe074' : '#e8a246';
+      ctx.fillStyle = it.type === 'weapon_pickup' ? '#ffe074' : (it.type === 'shortcut_lever' ? '#f7b249' : '#e8a246');
       ctx.strokeStyle = '#11141a';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(ix, iy, 3.6, 0, Math.PI * 2);
+      ctx.arc(ix, iy, 3.0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -184,9 +289,9 @@ export function createMapOverlay({ canvas, panel, config }) {
       ctx.rotate(Math.PI * 0.25);
       ctx.fillStyle = isAct ? '#f7cb5e' : '#6ea8c9';
       ctx.strokeStyle = '#0c0f15';
-      ctx.lineWidth = 1.2;
-      ctx.fillRect(-3.6, -3.6, 7.2, 7.2);
-      ctx.strokeRect(-3.6, -3.6, 7.2, 7.2);
+      ctx.lineWidth = 1.1;
+      ctx.fillRect(-3.0, -3.0, 6.0, 6.0);
+      ctx.strokeRect(-3.0, -3.0, 6.0, 6.0);
       ctx.restore();
     }
 
@@ -203,14 +308,27 @@ export function createMapOverlay({ canvas, panel, config }) {
       else ctx.fillStyle = '#f2ede2';
 
       ctx.strokeStyle = '#11141a';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 0.8;
       ctx.beginPath();
-      ctx.arc(ex, ey, e.typeId === 'zombie' ? 3.8 : 3.0, 0, Math.PI * 2);
+      ctx.arc(ex, ey, e.typeId === 'zombie' ? 3.2 : 2.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
 
-    // 6) Oyuncu (Sinan) konum ve bakış oku
+    // 6) Boss ("Havari") işareti
+    if (bs?.boss?.alive) {
+      const bx = toPxX(bs.boss.x);
+      const by = toPxY(bs.boss.z);
+      ctx.fillStyle = '#ff4757';
+      ctx.strokeStyle = '#ffd25a';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(bx, by, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 7) Oyuncu (Sinan) konum ve bakış oku
     if (!combatState.player.dead) {
       const ch = worldState.character;
       const px = toPxX(ch.x);
@@ -224,12 +342,12 @@ export function createMapOverlay({ canvas, panel, config }) {
       ctx.rotate(angle);
       ctx.fillStyle = '#ffd25a';
       ctx.strokeStyle = '#11141a';
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.moveTo(6.8, 0);
-      ctx.lineTo(-4.4, -4.4);
-      ctx.lineTo(-2.4, 0);
-      ctx.lineTo(-4.4, 4.4);
+      ctx.moveTo(6.0, 0);
+      ctx.lineTo(-3.8, -3.8);
+      ctx.lineTo(-2.0, 0);
+      ctx.lineTo(-3.8, 3.8);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();

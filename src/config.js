@@ -221,13 +221,13 @@ export const CONFIG = Object.freeze({
     }),
   }),
 
-  // Kontrol noktaları (Başlangıç, Kamp ve Yol Sonu / Şehir Kapısı)
+  // Kontrol noktaları (Başlangıç, Kamp, Yol Sonu, Şehir İçi, Kale Rampası)
   checkpoints: Object.freeze({
     activationRadius: 18,
     points: LEVEL_1_PART_A.checkpoints,
   }),
 
-  // Düşman ayarları ve Aşama 4A seviye yerleşimi
+  // Düşman ayarları ve Aşama 4A + 4B seviye yerleşimi
   enemies: Object.freeze({
     types: ENEMY_TYPES,
     interruptWindupOnLightHit: true, // true: hafif vuruş (izin veren tiplerde) hazırlığı bozar
@@ -236,7 +236,20 @@ export const CONFIG = Object.freeze({
     waitOrbitMaxDist: 50,            // Sıra bekleyen düşmanların en uzak mesafesi (birim)
     sleepDistance: 1500,             // Bu mesafeden uzak düşmanların YZ ve animasyonu durur
     emergeDurationMs: 1000,          // Kılıç alınınca yerden doğma animasyon süresi (ms)
+    patrolSpeedRatio: 0.58,          // Devriye yürüyüş hızı oranı (moveSpeed * 0.58)
+    patrolWaitMs: 650,               // Devriye noktasında dönmeden önce kısa bekleme (ms)
     spawns: LEVEL_1_PART_A.enemies,
+  }),
+
+  // Aşama 4B: Sis kapısı ve Boss (Havari) arenası ayarları
+  boss: Object.freeze({
+    arenaCameraDistance: 245,        // Sis kapısından girince kameranın arenayı göstermek için uzaklaştığı mesafe
+    defeatMessage: 'Havari yenildi (test)',
+    deathFadeMs: 1200,
+    flashDurationMs: 120,
+    bodyColor: 0x3b3544,
+    trimColor: 0xc99c4a,
+    fogGateColor: 0xbfe2ff,
   }),
 
   debug: Object.freeze({

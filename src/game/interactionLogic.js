@@ -1,3 +1,6 @@
+import { getGroundHeightAt } from './levelData.js';
+import { setColliderEnabled } from './worldLogic.js';
+
 // Genel etkileşim sistemi:
 // Yeni bir etkileşimli nesne tipi eklemek için INTERACTABLE_TYPES tablosuna yeni bir satır eklemek yeterlidir.
 
@@ -65,6 +68,30 @@ export const INTERACTABLE_TYPES = Object.freeze({
       };
     },
   }),
+
+  shortcut_lever: Object.freeze({
+    id: 'shortcut_lever',
+    defaultLabel: 'Kolu Çek',
+    defaultRadius: 26,
+    repeatable: false,
+    onInteract(item, ctx) {
+      item.toggled = true;
+      item.consumed = true;
+      if (item.opensColliderId && ctx.worldState) {
+        setColliderEnabled(ctx.worldState, item.opensColliderId, false);
+      }
+      return {
+        success: true,
+        kind: 'shortcut_lever',
+        itemId: item.id,
+        opensColliderId: item.opensColliderId || null,
+        toast: item.message || 'Kısayol kapısı açıldı',
+        toastVariant: 'interact',
+        sound: 'gate',
+        spawnedEnemies: [],
+      };
+    },
+  }),
 });
 
 export function createInteractablesState(levelData) {
@@ -79,14 +106,18 @@ export function createInteractablesState(levelData) {
       type: spec.id,
       spec,
       x: def.x,
+      y: getGroundHeightAt(def.x, def.z, levelData),
       z: def.z,
       radius: def.radius ?? spec.defaultRadius,
+      maxInteractZ: def.maxInteractZ ?? null,
+      minInteractZ: def.minInteractZ ?? null,
       promptY: def.promptY ?? 12,
       label: def.label || spec.defaultLabel,
       message: def.message || '',
       onMessage: def.onMessage || '',
       offMessage: def.offMessage || '',
       triggerGroup: def.triggerGroup || null,
+      opensColliderId: def.opensColliderId || null,
       consumed: false,
       opened: false,
       toggled: false,
@@ -104,6 +135,8 @@ export function findNearestInteractable(char, interactables) {
   for (let i = 0; i < interactables.length; i++) {
     const item = interactables[i];
     if (item.consumed) continue;
+    if (item.maxInteractZ !== null && char.z > item.maxInteractZ) continue;
+    if (item.minInteractZ !== null && char.z < item.minInteractZ) continue;
 
     const dx = item.x - char.x;
     const dz = item.z - char.z;

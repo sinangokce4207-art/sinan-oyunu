@@ -665,7 +665,7 @@ export function createCharacterVisual(config) {
   }
 
   function sync(characterState, combatState = null, dt = 0.016) {
-    group.position.set(characterState.x, 0, characterState.z);
+    group.position.set(characterState.x, characterState.y || 0, characterState.z);
     group.rotation.y = characterState.yaw;
     updateAnimations(characterState, combatState, dt);
     applyBodyStatusEffects(combatState);

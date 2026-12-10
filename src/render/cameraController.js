@@ -1,8 +1,10 @@
 import * as THREE from '../../vendor/three/three.module.js';
+import { getGroundHeightAt } from '../game/levelData.js';
 
 // 2.5D Sabit yönelimli (dönmeyen) perspektif kamera denetleyicisi:
-// - Yükseklik açıları: 56° ve 64° (0° = yatay, 90° = tam tepeden)
-// - Yumuşak karakter takibi, yumuşak açı geçişi, sınırlı yakınlaştırma ve hızlı sönen kamera sarsıntısı.
+// - Yükseklik açıları: 56° / 64° / 30° / 45° (0° = yatay, 90° = tam tepeden)
+// - Yumuşak karakter takibi (yokuş/rampa yüksekliği dahil), yumuşak açı geçişi,
+//   boss arenası otomatik uzaklaşması ve hızlı sönen kamera sarsıntısı.
 
 function clamp(v, min, max) {
   return v < min ? min : (v > max ? max : v);
@@ -20,10 +22,12 @@ export function createCameraController(config, aspect) {
   let currentAngleDeg = config.camera.anglesDeg[angleIndex];
   let targetAngleDeg = currentAngleDeg;
 
-  let currentDistance = config.camera.zoom.defaultDistance;
-  let targetDistance = currentDistance;
+  let userTargetDistance = config.camera.zoom.defaultDistance;
+  let currentDistance = userTargetDistance;
+  let bossArenaZoomActive = false;
 
   let followX = config.character.spawnX;
+  let followY = getGroundHeightAt(config.character.spawnX, config.character.spawnZ, config.level);
   let followZ = config.character.spawnZ;
   const lookY = config.character.height * 0.5;
 
@@ -35,13 +39,23 @@ export function createCameraController(config, aspect) {
   let shakeDirX = 0;
   let shakeDirZ = 0;
 
+  function getEffectiveTargetDistance() {
+    if (!bossArenaZoomActive) return userTargetDistance;
+    const arenaDist = config.boss?.arenaCameraDistance ?? 245;
+    return clamp(
+      Math.max(userTargetDistance, arenaDist),
+      config.camera.zoom.minDistance,
+      config.camera.zoom.maxDistance
+    );
+  }
+
   function applyTransform(shakeOffsetX = 0, shakeOffsetY = 0, shakeOffsetZ = 0) {
     const rad = THREE.MathUtils.degToRad(currentAngleDeg);
     const offsetY = currentDistance * Math.sin(rad);
     const offsetZ = currentDistance * Math.cos(rad);
 
     const lookAtX = followX + shakeOffsetX;
-    const lookAtY = lookY + shakeOffsetY;
+    const lookAtY = followY + lookY + shakeOffsetY;
     const lookAtZ = followZ + shakeOffsetZ;
 
     camera.position.set(lookAtX, lookAtY + offsetY, lookAtZ + offsetZ);
@@ -71,15 +85,20 @@ export function createCameraController(config, aspect) {
   }
 
   function adjustZoom(deltaDistance) {
-    targetDistance = clamp(
-      targetDistance + deltaDistance,
+    userTargetDistance = clamp(
+      userTargetDistance + deltaDistance,
       config.camera.zoom.minDistance,
       config.camera.zoom.maxDistance
     );
   }
 
-  function snapTo(x, z) {
+  function setBossArenaZoom(active) {
+    bossArenaZoomActive = Boolean(active);
+  }
+
+  function snapTo(x, z, y = 0) {
     followX = x;
+    followY = y;
     followZ = z;
     shakeRemaining = 0;
     applyTransform(0, 0, 0);
@@ -90,16 +109,23 @@ export function createCameraController(config, aspect) {
     camera.updateProjectionMatrix();
   }
 
-  function update(targetX, targetZ, dt, rawDt = dt) {
+  function update(targetX, targetZ, dt, rawDt = dt, targetY = 0) {
+    const effectiveTargetDist = getEffectiveTargetDistance();
+    const zoomDt = rawDt > 0 ? rawDt : dt;
+
     if (dt > 0) {
       const followAlpha = 1 - Math.exp(-config.camera.followSmoothness * dt);
       const angleAlpha = 1 - Math.exp(-config.camera.angleSmoothness * dt);
-      const zoomAlpha = 1 - Math.exp(-config.camera.zoom.smoothness * dt);
 
       followX += (targetX - followX) * followAlpha;
+      followY += (targetY - followY) * followAlpha;
       followZ += (targetZ - followZ) * followAlpha;
       currentAngleDeg += (targetAngleDeg - currentAngleDeg) * angleAlpha;
-      currentDistance += (targetDistance - currentDistance) * zoomAlpha;
+    }
+
+    if (zoomDt > 0) {
+      const zoomAlpha = 1 - Math.exp(-config.camera.zoom.smoothness * zoomDt);
+      currentDistance += (effectiveTargetDist - currentDistance) * zoomAlpha;
     }
 
     let shakeOffsetX = 0;
@@ -130,7 +156,9 @@ export function createCameraController(config, aspect) {
       currentAngleDeg,
       targetAngleDeg,
       currentDistance,
-      targetDistance,
+      targetDistance: getEffectiveTargetDistance(),
+      userTargetDistance,
+      bossArenaZoomActive,
       shakeRemaining,
     };
   }
@@ -143,6 +171,7 @@ export function createCameraController(config, aspect) {
     snapTo,
     toggleAngle,
     adjustZoom,
+    setBossArenaZoom,
     resize,
     update,
     getState,

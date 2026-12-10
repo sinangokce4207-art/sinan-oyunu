@@ -56,6 +56,12 @@ export function createHud({
   const lockBtn = document.getElementById('btn-lock-on');
   const switchBtn = document.getElementById('btn-lock-switch');
 
+  const bossHpPanel = document.getElementById('boss-hp-panel');
+  const bossNameEl = document.getElementById('boss-name-label');
+  const bossHpValueEl = document.getElementById('boss-hp-value');
+  const bossHpFillEl = document.getElementById('boss-hp-fill');
+  const bossHpTrailEl = document.getElementById('boss-hp-trail');
+
   const lockReticle = document.createElement('div');
   lockReticle.className = 'lock-reticle';
   lockReticle.style.display = 'none';
@@ -71,6 +77,11 @@ export function createHud({
   interactPrompt.className = 'interact-prompt';
   interactPrompt.style.display = 'none';
   worldOverlay.appendChild(interactPrompt);
+
+  const bossDebugLabel = document.createElement('div');
+  bossDebugLabel.className = 'enemy-debug-label';
+  bossDebugLabel.style.display = 'none';
+  worldOverlay.appendChild(bossDebugLabel);
 
   joystickLayer.style.setProperty('--joy-radius', `${config.controls.joystickMaxRadius}px`);
 
@@ -95,6 +106,9 @@ export function createHud({
   let lastDisplayedHp = null;
   let staminaTrailRatio = 1;
   let lastDisplayedStamina = null;
+  let bossTrailRatio = 1;
+  let lastBossHpText = '';
+  let bossPanelVisible = false;
 
   const dummyBarPool = [];
   const enemyBarPool = [];
@@ -431,6 +445,43 @@ export function createHud({
 
   const _projOut = { x: 0, y: 0, visible: false };
 
+  function updateBossHealth(bossState, rawDt) {
+    const boss = bossState?.boss;
+    const arena = bossState?.arena;
+    const shouldShow = Boolean(boss && boss.alive && (arena?.locked || boss.hasTakenDamage));
+
+    if (bossHpPanel && shouldShow !== bossPanelVisible) {
+      bossPanelVisible = shouldShow;
+      bossHpPanel.classList.toggle('is-visible', shouldShow);
+      bossHpPanel.setAttribute('aria-hidden', shouldShow ? 'false' : 'true');
+    }
+
+    if (!boss || !shouldShow) {
+      if (boss && boss.alive && boss.hp >= boss.maxHp) bossTrailRatio = 1;
+      return;
+    }
+
+    const ratio = clamp(boss.hp / Math.max(boss.maxHp, 1), 0, 1);
+    if (ratio < bossTrailRatio) {
+      bossTrailRatio = Math.max(ratio, bossTrailRatio - rawDt * 0.65);
+    } else {
+      bossTrailRatio = ratio;
+    }
+
+    if (bossNameEl) {
+      const upperName = boss.name.toLocaleUpperCase('tr-TR');
+      if (bossNameEl.textContent !== upperName) bossNameEl.textContent = upperName;
+    }
+    if (bossHpFillEl) bossHpFillEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    if (bossHpTrailEl) bossHpTrailEl.style.transform = `scaleX(${bossTrailRatio.toFixed(4)})`;
+
+    const hpText = `${Math.ceil(boss.hp)} / ${boss.maxHp}`;
+    if (bossHpValueEl && hpText !== lastBossHpText) {
+      lastBossHpText = hpText;
+      bossHpValueEl.textContent = hpText;
+    }
+  }
+
   function updateWorldOverlay(
     dummies,
     enemies,
@@ -441,7 +492,8 @@ export function createHud({
     rawDt,
     lockedEnemyId = null,
     interactables = [],
-    nearestInteractableId = null
+    nearestInteractableId = null,
+    bossState = null
   ) {
     // 1. Test kuklaları can barları
     for (let i = 0; i < dummies.length; i++) {
@@ -494,7 +546,7 @@ export function createHud({
         continue;
       }
 
-      projectFn(e.x, e.height + 3.6, e.z, _projOut);
+      projectFn(e.x, (e.y || 0) + e.height + 3.6, e.z, _projOut);
 
       if (showBar && _projOut.visible) {
         const hpRatio = clamp(e.hp / Math.max(e.maxHp, 1), 0, 1);
@@ -533,6 +585,26 @@ export function createHud({
       }
     }
 
+    // Boss (Havari) odak kontrolü & F1 debug etiketi
+    const boss = bossState?.boss || null;
+    if (boss && boss.alive && lockedEnemyId && boss.id === lockedEnemyId) {
+      lockedEnemy = boss;
+    }
+    if (boss && debugMode && (boss.alive || boss.state === 'dying')) {
+      projectFn(boss.x, (boss.y || 0) + boss.height + 4.2, boss.z, _projOut);
+      if (_projOut.visible) {
+        const stateTag = boss.state === 'engaged' ? 'Arenada (Test)' : (boss.state === 'dying' ? 'Yeniliyor' : 'Bekliyor');
+        const bText = `${boss.name} [Boss] · ${stateTag} (${Math.ceil(boss.hp)}/${boss.maxHp})`;
+        if (bossDebugLabel.textContent !== bText) bossDebugLabel.textContent = bText;
+        bossDebugLabel.style.display = 'block';
+        bossDebugLabel.style.transform = `translate3d(${_projOut.x.toFixed(1)}px, ${_projOut.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      } else {
+        bossDebugLabel.style.display = 'none';
+      }
+    } else {
+      bossDebugLabel.style.display = 'none';
+    }
+
     // Odak butonu & hedef nişangâhı güncellemesi
     const hasLock = Boolean(lockedEnemy);
     if (lockBtn) {
@@ -544,7 +616,7 @@ export function createHud({
     }
 
     if (lockedEnemy) {
-      projectFn(lockedEnemy.x, lockedEnemy.height * 0.56, lockedEnemy.z, _projOut);
+      projectFn(lockedEnemy.x, (lockedEnemy.y || 0) + lockedEnemy.height * 0.56, lockedEnemy.z, _projOut);
       if (_projOut.visible) {
         const shieldNote = lockedEnemy.hasShield && !lockedEnemy.shieldBroken ? ' · Kalkanlı' : '';
         const tagText = `${lockedEnemy.name}${shieldNote}`;
@@ -576,7 +648,7 @@ export function createHud({
     }
 
     if (nearestItem) {
-      projectFn(nearestItem.x, nearestItem.promptY, nearestItem.z, _projOut);
+      projectFn(nearestItem.x, (nearestItem.y || 0) + nearestItem.promptY, nearestItem.z, _projOut);
       if (_projOut.visible) {
         const tip = `E · ${nearestItem.label}`;
         if (interactPrompt.textContent !== tip) {
@@ -625,7 +697,15 @@ export function createHud({
   function showToast(text, variant = 'checkpoint', durationSec = 1.4) {
     if (!statusToast) return;
     statusToast.textContent = text;
-    statusToast.classList.remove('is-evade', 'is-checkpoint', 'is-shield-break', 'is-lock', 'is-pickup', 'is-interact');
+    statusToast.classList.remove(
+      'is-evade',
+      'is-checkpoint',
+      'is-shield-break',
+      'is-lock',
+      'is-pickup',
+      'is-interact',
+      'is-boss-victory'
+    );
     if (variant) statusToast.classList.add(`is-${variant}`);
     statusToast.classList.add('is-visible');
     toastTimer = durationSec;
@@ -673,6 +753,7 @@ export function createHud({
     updateFps,
     updateJoystick,
     updatePlayerHealth,
+    updateBossHealth,
     updateStamina,
     updateComboDots,
     showToast,

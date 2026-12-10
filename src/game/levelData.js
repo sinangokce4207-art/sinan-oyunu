@@ -1,6 +1,6 @@
-// Aşama 4A — Bölüm 1 İlk Yarı (Savaş Alanı, Yol, Kamp, Yan Yol ve Şehir Kapısı) Seviye Verisi
+// Aşama 4A + 4B — Bölüm 1 Tamamı (Savaş Alanı, Yol, Şehir, Pazar Meydanı, Kısayol, Kale ve Boss Arenası) Seviye Verisi
 // Tüm harita ölçüleri, bölge zeminleri, engeller, tekrarlı süs nesneleri, kontrol noktaları,
-// etkileşimli nesneler ve düşman yerleşimleri bu dosyadadır.
+// etkileşimli nesneler, devriye noktaları, boss arenası ve düşman yerleşimleri bu dosyadadır.
 // Ölçek: 1 birim = 10 cm. (+X = doğu, -Z = kuzey, +Z = güney)
 
 function clamp(v, min, max) {
@@ -33,13 +33,31 @@ export function roadHalfWidth(z) {
   return hw;
 }
 
+// Aşama 4B: 8 basamaklı kale rampası (z = -3260 -> -3580) ve kale/boss platosu (y = 24) yükseklik hesabı
+export function getGroundHeightAt(x, z, level = null) {
+  const elev = level?.elevation;
+  if (!elev) return 0;
+
+  if (z >= elev.rampStartZ) return 0;
+  if (z <= elev.rampEndZ) return elev.castleY;
+
+  if (Math.abs(x) <= elev.rampHalfWidth) {
+    const t = (elev.rampStartZ - z) / Math.max(elev.rampStartZ - elev.rampEndZ, 1);
+    return clamp(t, 0, 1) * elev.castleY;
+  }
+  return 0;
+}
+
 function makeOccluderBox(groupId, kind, x, z, width, height, depth, color, opts = {}) {
   return Object.freeze({
     id: opts.id || `${groupId}-${Math.round(x)}-${Math.round(z)}`,
     occluderGroupId: groupId,
-    tag: 'engel',
+    tag: opts.tag ?? 'engel',
     occluder: opts.occluder !== false,
     collidable: opts.collidable !== false,
+    enabled: opts.enabled !== false,
+    dynamicDoor: Boolean(opts.dynamicDoor),
+    renderViaInstance: Boolean(opts.renderViaInstance),
     kind,
     x,
     yOffset: opts.yOffset || 0,
@@ -52,20 +70,53 @@ function makeOccluderBox(groupId, kind, x, z, width, height, depth, color, opts 
   });
 }
 
-// Tekrarlı savaş alanı & yol süs nesneleri (InstancedMesh için konum/boyut listesi)
+function addHouseBlock(boxes, id, x1, x2, z1, z2, height, color, doorSide = 'east') {
+  const cx = (x1 + x2) * 0.5;
+  const cz = (z1 + z2) * 0.5;
+  const w = Math.abs(x2 - x1);
+  const d = Math.abs(z2 - z1);
+
+  boxes.push(
+    makeOccluderBox(id, 'house', cx, cz, w, height, d, color),
+    makeOccluderBox(id, 'house', cx, cz, w + 4, 4.5, d + 4, 0x3b3838, {
+      yOffset: height,
+      collidable: false,
+    })
+  );
+
+  // Kapalı ahşap ev kapısı (sokak yüzüne bakan kabartma kutu)
+  const doorH = Math.min(24, height * 0.55);
+  if (doorSide === 'east' || doorSide === 'west') {
+    const sign = doorSide === 'east' ? 1 : -1;
+    boxes.push(
+      makeOccluderBox(id, 'house', cx + sign * (w * 0.5 + 0.8), cz, 2.2, doorH, 16, 0x3d2c20, {
+        collidable: false,
+      })
+    );
+  } else {
+    const sign = doorSide === 'south' ? 1 : -1;
+    boxes.push(
+      makeOccluderBox(id, 'house', cx, cz + sign * (d * 0.5 + 0.8), 16, doorH, 2.2, 0x3d2c20, {
+        collidable: false,
+      })
+    );
+  }
+}
+
+// Tekrarlı savaş alanı, yol ve pazar meydanı süs/nesne verileri (InstancedMesh için)
 function buildDecorInstances() {
   const corpses = [];
   const spears = [];
   const rubble = [];
 
-  // 1) Kılıç alındıktan sonra yerden çıkacak 3 iskeletin altındaki 3 ceset (açık ve belirgin)
+  // 1) Kılıç alındıktan sonra yerden çıkacak 3 iskeletin altındaki 3 ceset
   corpses.push(
     Object.freeze({ x: -55, z: 1185, rotY: 0.38, scaleX: 1.08, scaleZ: 1.0, ambushIndex: 0 }),
     Object.freeze({ x: 135, z: 1175, rotY: -0.72, scaleX: 1.05, scaleZ: 1.04, ambushIndex: 1 }),
     Object.freeze({ x: 25,  z: 1055, rotY: 1.42, scaleX: 1.10, scaleZ: 0.98, ambushIndex: 2 })
   );
 
-  // 2) Savaş alanında 25 ek ceset (toplam 28 ceset) — doğuş (0,1400) etrafına dağınık
+  // 2) Savaş alanında 25 ek ceset (toplam 28 ceset)
   const extraCorpseCoords = [
     [-125, 1490, 0.25], [105, 1465, 2.15], [-195, 1345, -1.10], [185, 1445, 0.85],
     [-95, 1295, 1.72],  [165, 1265, -0.44], [-315, 1390, 0.60], [345, 1495, -2.05],
@@ -87,7 +138,7 @@ function buildDecorInstances() {
     }));
   }
 
-  // 3) Kırık mızraklar (ince uzun kutular: yere saplı eğik ve yatık kırık parçalar)
+  // 3) Kırık mızraklar
   for (let i = 0; i < 34; i++) {
     const base = extraCorpseCoords[i % extraCorpseCoords.length];
     const angle = (i * 2.39996) % (Math.PI * 2);
@@ -104,7 +155,7 @@ function buildDecorInstances() {
     }));
   }
 
-  // 4) Tekrarlı küçük yer taşları ve moloz parçaları (Savaş alanı + Yol + Yan yol)
+  // 4) Tekrarlı küçük yer taşları ve moloz parçaları
   for (let i = 0; i < 24; i++) {
     const ang = i * 1.71;
     const rad = 110 + (i % 7) * 85;
@@ -132,14 +183,58 @@ function buildDecorInstances() {
     }));
   }
 
+  // 5) Pazar Meydanı: 9 parmaklıklı köle kafesi (InstancedMesh)
+  const cages = Object.freeze([
+    Object.freeze({ id: 'cage-1', x: -275, z: -2215, size: 28, height: 28 }),
+    Object.freeze({ id: 'cage-2', x: -275, z: -2335, size: 28, height: 28 }),
+    Object.freeze({ id: 'cage-3', x: -275, z: -2505, size: 28, height: 28 }),
+    Object.freeze({ id: 'cage-4', x: -275, z: -2625, size: 28, height: 28 }),
+    Object.freeze({ id: 'cage-5', x:  275, z: -2215, size: 28, height: 28 }),
+    Object.freeze({ id: 'cage-6', x:  275, z: -2335, size: 28, height: 28 }),
+    Object.freeze({ id: 'cage-7', x:  275, z: -2505, size: 28, height: 28 }),
+    Object.freeze({ id: 'cage-8', x:  275, z: -2625, size: 28, height: 28 }),
+    Object.freeze({ id: 'cage-9', x: -190, z: -2695, size: 28, height: 28 }),
+  ]);
+
+  // 6) Pazar Meydanı: 7 ahşap pazar tezgâhı (InstancedMesh)
+  const stalls = Object.freeze([
+    Object.freeze({ id: 'stall-1', x: -250, z: -2120, w: 46, d: 24, height: 24, canopyColor: 0x7c4f3d }),
+    Object.freeze({ id: 'stall-2', x: -175, z: -2120, w: 46, d: 24, height: 24, canopyColor: 0x5c6648 }),
+    Object.freeze({ id: 'stall-3', x:  175, z: -2120, w: 46, d: 24, height: 24, canopyColor: 0x7a5c3a }),
+    Object.freeze({ id: 'stall-4', x:  250, z: -2120, w: 46, d: 24, height: 24, canopyColor: 0x4f5f70 }),
+    Object.freeze({ id: 'stall-5', x:  175, z: -2710, w: 46, d: 24, height: 24, canopyColor: 0x7c4f3d }),
+    Object.freeze({ id: 'stall-6', x:  250, z: -2710, w: 46, d: 24, height: 24, canopyColor: 0x6b5a44 }),
+    Object.freeze({ id: 'stall-7', x: -275, z: -2710, w: 46, d: 24, height: 24, canopyColor: 0x546250 }),
+  ]);
+
+  // 7) 8 basamaklı kale rampası (z = -3260 -> -3580, her basamak 40 birim derinlik × 3 birim yükseklik)
+  const rampSteps = [];
+  const stepCount = 8;
+  const stepDepth = 40;
+  const stepRise = 3;
+  for (let k = 0; k < stepCount; k++) {
+    rampSteps.push(Object.freeze({
+      index: k,
+      x: 0,
+      z: -3260 - (k + 0.5) * stepDepth,
+      width: 240,
+      height: (k + 1) * stepRise,
+      depth: stepDepth + 0.5,
+      color: k % 2 === 0 ? 0x4e535e : 0x484d58,
+    }));
+  }
+
   return Object.freeze({
     corpses: Object.freeze(corpses),
     spears: Object.freeze(spears),
     rubble: Object.freeze(rubble),
+    cages,
+    stalls,
+    rampSteps: Object.freeze(rampSteps),
   });
 }
 
-function buildStructures() {
+function buildStructures(decor) {
   const boxes = [];
 
   // === 1. SAVAŞ ALANI DIŞ DUVARLARI (1600x1200, kuzeyde 350 birim kapı boşluğu) ===
@@ -147,10 +242,8 @@ function buildStructures() {
     makeOccluderBox('bf-wall-s',  'wall', 0,    2022, 1688, 36, 44, 0x4b4f58),
     makeOccluderBox('bf-wall-w',  'wall', -822, 1400, 44,   36, 1244, 0x4b4f58),
     makeOccluderBox('bf-wall-e',  'wall', 822,  1400, 44,   36, 1244, 0x4b4f58),
-    // Kuzey geçit: x in [-175, +175] açık (genişlik = 350)
     makeOccluderBox('bf-wall-nw', 'wall', -498, 778, 646,  36, 44, 0x4b4f58),
     makeOccluderBox('bf-wall-ne', 'wall', 498,  778, 646,  36, 44, 0x4b4f58),
-    // Geçit sütunları
     makeOccluderBox('bf-gate-l',  'wall', -195, 795, 36,   52, 42, 0x5c606b),
     makeOccluderBox('bf-gate-r',  'wall', 195,  795, 36,   52, 42, 0x5c606b)
   );
@@ -163,7 +256,6 @@ function buildStructures() {
     { id: 'bf-cart-4', x: 225,  z: 1665, w: 64, d: 42 },
   ];
   for (const c of carts) {
-    // Ana çarpışma gövdesi + üstünde yıkık kutu detayı (tek occluderGroupId)
     boxes.push(
       makeOccluderBox(c.id, 'cart', c.x, c.z, c.w, 16, c.d, 0x5c4b3b),
       makeOccluderBox(c.id, 'cart', c.x - c.w * 0.2, c.z - c.d * 0.14, 24, 14, 22, 0x6b5744, {
@@ -204,18 +296,18 @@ function buildStructures() {
     const cx = roadCenterX(zc);
     const hw = roadHalfWidth(zc);
     const skipWestForSidePath = zc > 25 && zc < 235;
+    // Aşama 4B: Şehir dış kısayol patikasına bağlanmak için batı kısayol aralığını (i = 23, 24) açık bırak
+    const skipWestForShortcutPath = i >= 23;
 
-    const sides = skipWestForSidePath ? [1] : [-1, 1];
+    const sides = (skipWestForSidePath || skipWestForShortcutPath) ? [1] : [-1, 1];
     for (const side of sides) {
       const bx = cx + side * (hw + 80);
       const variant = (i + (side > 0 ? 1 : 0)) % 3;
       const gid = `road-b-${i}-${side > 0 ? 'e' : 'w'}`;
 
       if (variant === 0) {
-        // Alçak duvar
         boxes.push(makeOccluderBox(gid, 'low_wall', bx, zc, 160, 22, 92, 0x525761));
       } else if (variant === 1) {
-        // Kaya kütlesi
         boxes.push(
           makeOccluderBox(gid, 'rock', bx, zc, 162, 34, 92, 0x494d57),
           makeOccluderBox(gid, 'rock', bx - side * 26, zc + 6, 48, 18, 48, 0x575b66, {
@@ -224,7 +316,6 @@ function buildStructures() {
           })
         );
       } else {
-        // Alçak set + ağaç gövdesi kutusu
         boxes.push(
           makeOccluderBox(gid, 'tree_trunk', bx, zc, 160, 18, 92, 0x454952),
           makeOccluderBox(gid, 'tree_trunk', bx - side * 32, zc, 22, 68, 22, 0x4b3d32, {
@@ -236,7 +327,7 @@ function buildStructures() {
     }
   }
 
-  // === 5. KAMP YERİ YIKIK ÇADIR KUTULARI (z = -200 civarı genişleyen orta bölüm) ===
+  // === 5. KAMP YERİ YIKIK ÇADIR KUTULARI ===
   const tents = [
     { id: 'camp-tent-1', x: -245, z: -275, w: 62, d: 46 },
     { id: 'camp-tent-2', x: 240,  z: -245, w: 60, d: 48 },
@@ -254,7 +345,6 @@ function buildStructures() {
   }
 
   // === 6. BATI YAN YOLU (500 birim), AÇIKLIK VE YIKIK KULÜBE ===
-  // Ana yolun batısına (z ~ 130) sızdırmaz bağlanan yan duvarlar
   boxes.push(
     makeOccluderBox('side-wall-n',    'rock', -558, 14,  566, 34, 48, 0x4b4f58),
     makeOccluderBox('side-wall-s',    'rock', -585, 246, 510, 34, 48, 0x4b4f58),
@@ -263,13 +353,11 @@ function buildStructures() {
       yOffset: 24,
       collidable: false,
     }),
-    // Açıklık (x in [-1140, -820], z in [-30, 290]) çevre duvarları
     makeOccluderBox('clear-wall-n',  'wall', -980, -52, 364, 34, 44, 0x4b4f58),
     makeOccluderBox('clear-wall-s',  'wall', -980, 312, 364, 34, 44, 0x4b4f58),
     makeOccluderBox('clear-wall-w',  'wall', -1162, 130, 44, 34, 364, 0x4b4f58),
     makeOccluderBox('clear-wall-en', 'rock', -810, -2,   48, 32, 84, 0x4a4d56),
     makeOccluderBox('clear-wall-es', 'rock', -810, 262,  48, 32, 84, 0x4a4d56),
-    // Yıkık Kulübe (açıklık batı tarafında, doğuya açık kapılı)
     makeOccluderBox('side-hut', 'hut', -1104, 130, 18,  34, 118, 0x574c42),
     makeOccluderBox('side-hut', 'hut', -1045, 79,  102, 28, 18,  0x574c42),
     makeOccluderBox('side-hut', 'hut', -1045, 181, 102, 28, 18,  0x574c42),
@@ -277,40 +365,203 @@ function buildStructures() {
       yOffset: 29,
       collidable: false,
     }),
-    // Sandığın küçük çarpışma kutusu (sandık (-1020, 130) konumu etkileşimde kullanılır)
     makeOccluderBox('side-chest-box', 'chest', -1020, 130, 14, 10, 10, 0x6b5038, {
       occluder: false,
     })
   );
 
-  // === 7. ŞEHİR KAPISI ÇERÇEVESİ VE ARKASI KAPALI DUVAR (z = -1220) ===
+  // === 7. ŞEHİR ANA KAPISI (AÇIK) VE DIŞ KISAYOL PATİKASI (z = -1220) ===
   boxes.push(
     makeOccluderBox('gate-tower-l', 'gate', -160, -1220, 84, 148, 78, 0x505560),
     makeOccluderBox('gate-tower-r', 'gate', 160,  -1220, 84, 148, 78, 0x505560),
-    makeOccluderBox('gate-wing-l',  'wall', -235, -1212, 82, 56, 56, 0x4a4e58),
-    makeOccluderBox('gate-wing-r',  'wall', 235,  -1212, 82, 56, 56, 0x4a4e58),
-    // Kapı üst kemer kirişi (zeminde engel oluşturmaz, sadece yukarıda kapı çerçevesini tamamlar)
     makeOccluderBox('gate-lintel',  'gate', 0,    -1220, 404, 38, 62, 0x565c68, {
       yOffset: 102,
       collidable: false,
     }),
-    // Şimdilik arkası kapalı duvar + yan kapatmalar
-    makeOccluderBox('gate-seal-back', 'wall', 0,    -1305, 420, 118, 46, 0x3b3f48),
-    makeOccluderBox('gate-seal-l',    'wall', -188, -1262, 44,  118, 86, 0x3f434d),
-    makeOccluderBox('gate-seal-r',    'wall', 188,  -1262, 44,  118, 86, 0x3f434d)
+    // Dış kısayol patikası güney ve batı sınır duvarları (ana yola sızdırmaz bağlı)
+    makeOccluderBox('shortcut-path-s', 'rock', -300, -1028, 390, 34, 48, 0x4b4f58),
+    makeOccluderBox('shortcut-path-w', 'rock', -484, -1120, 56, 36, 210, 0x4b4f58)
+  );
+
+  // === 8. AŞAMA 4B: 2400x2400 ŞEHİR SUR DUVARLARI VE KISAYOL KAPISI ===
+  boxes.push(
+    // Güney sur: kısayol kapısı boşluğu x in [-460, -380] (~420 birim ana kapı batısında)
+    makeOccluderBox('city-wall-s-w1', 'wall', -856, -1220, 792,  88, 56, 0x474c56),
+    makeOccluderBox('city-wall-s-w2', 'wall', -289, -1220, 182,  88, 56, 0x474c56),
+    makeOccluderBox('city-wall-s-e',  'wall',  725, -1220, 1054, 88, 56, 0x474c56),
+    // Kısayol kapı söveleri + üst kiriş + başlangıçta kapalı dinamik kapı
+    makeOccluderBox('shortcut-gate-pl',     'gate', -468, -1220, 24,  98, 64, 0x585d68),
+    makeOccluderBox('shortcut-gate-pr',     'gate', -372, -1220, 24,  98, 64, 0x585d68),
+    makeOccluderBox('shortcut-gate-lintel', 'gate', -420, -1220, 120, 24, 56, 0x5c616e, {
+      yOffset: 66,
+      collidable: false,
+    }),
+    makeOccluderBox('shortcut-gate-door', 'shortcut_door', -420, -1220, 88, 66, 24, 0x634832, {
+      id: 'shortcut-gate-door',
+      occluder: false,
+      enabled: true,
+      dynamicDoor: true,
+    }),
+    // Batı ve Doğu sur duvarları
+    makeOccluderBox('city-wall-w', 'wall', -1224, -2420, 56, 88, 2456, 0x474c56),
+    makeOccluderBox('city-wall-e', 'wall',  1224, -2420, 56, 88, 2456, 0x474c56)
+  );
+
+  // === 9. ŞEHİR EV BLOKLARI (iki yanda, aralarında 150 birimlik dar sokaklar) ===
+  // Sıra 1 (z = -1680 .. -1244): Güney kısayol sokağı ([-500,-350]) ana caddeden (-150..+150) sızdırmaz ayrılır
+  addHouseBlock(boxes, 'house-r1-w1', -350, -150, -1680, -1244, 44, 0x4d4a46, 'east');
+  addHouseBlock(boxes, 'house-r1-e1',  150,  350, -1680, -1244, 46, 0x4a494d, 'west');
+  addHouseBlock(boxes, 'house-r1-w2', -800, -500, -1680, -1244, 48, 0x494b50, 'east');
+  addHouseBlock(boxes, 'house-r1-e2',  500,  800, -1680, -1244, 45, 0x504a45, 'west');
+  addHouseBlock(boxes, 'house-r1-w3', -1196, -950, -1680, -1244, 42, 0x46484e, 'east');
+  addHouseBlock(boxes, 'house-r1-e3',   950, 1196, -1680, -1244, 44, 0x4b4846, 'west');
+
+  // Ara Sokak S1: z in [-1830, -1680] (150 birim)
+  // Sıra 2 (z = -2070 .. -1830)
+  addHouseBlock(boxes, 'house-r2-w1', -350, -150, -2070, -1830, 46, 0x514d48, 'east');
+  addHouseBlock(boxes, 'house-r2-e1',  150,  350, -2070, -1830, 44, 0x4b4c52, 'west');
+  addHouseBlock(boxes, 'house-r2-w2', -800, -500, -2070, -1830, 50, 0x484a50, 'north');
+  addHouseBlock(boxes, 'house-r2-e2',  500,  800, -2070, -1830, 48, 0x4d4945, 'north');
+  addHouseBlock(boxes, 'house-r2-w3', -1196, -950, -2070, -1830, 42, 0x4a4b4f, 'east');
+  addHouseBlock(boxes, 'house-r2-e3',   950, 1196, -2070, -1830, 44, 0x484a4f, 'west');
+
+  // Sıra 3a & 3b: Pazar Meydanı (x in [-350, +350], z in [-2770, -2070]) yan ev blokları
+  // Aralarında z in [-2495, -2345] (150 birim) Pazar Yan Sokağı bulunur
+  addHouseBlock(boxes, 'house-r3a-w2', -800, -500, -2345, -2070, 48, 0x4c4a47, 'east');
+  addHouseBlock(boxes, 'house-r3a-e2',  500,  800, -2345, -2070, 50, 0x484b52, 'west');
+  addHouseBlock(boxes, 'house-r3a-w3', -1196, -950, -2345, -2070, 44, 0x46484e, 'east');
+  addHouseBlock(boxes, 'house-r3a-e3',   950, 1196, -2345, -2070, 44, 0x4b4846, 'west');
+
+  addHouseBlock(boxes, 'house-r3b-w2', -800, -500, -2770, -2495, 50, 0x494b51, 'east');
+  addHouseBlock(boxes, 'house-r3b-e2',  500,  800, -2770, -2495, 48, 0x4e4a44, 'west');
+  addHouseBlock(boxes, 'house-r3b-w3', -1196, -950, -2770, -2495, 44, 0x49494c, 'east');
+  addHouseBlock(boxes, 'house-r3b-e3',   950, 1196, -2770, -2495, 44, 0x464a4f, 'west');
+
+  // Sıra 4 (z = -3040 .. -2770)
+  addHouseBlock(boxes, 'house-r4-w1', -350, -150, -3040, -2770, 46, 0x4a4c52, 'east');
+  addHouseBlock(boxes, 'house-r4-e1',  150,  350, -3040, -2770, 46, 0x504b46, 'west');
+  addHouseBlock(boxes, 'house-r4-w2', -800, -500, -3040, -2770, 52, 0x47494f, 'south');
+  addHouseBlock(boxes, 'house-r4-e2',  500,  800, -3040, -2770, 50, 0x4b4947, 'south');
+  addHouseBlock(boxes, 'house-r4-w3', -1196, -950, -3040, -2770, 42, 0x484a50, 'east');
+  addHouseBlock(boxes, 'house-r4-e3',   950, 1196, -3040, -2770, 42, 0x4b4947, 'west');
+
+  // Ara Sokak N1: z in [-3190, -3040] (150 birim, rampa dibine bağlanır)
+  // Sıra 5 (z = -3590 .. -3190): Rampanın yan duvarlarına (+-148) sızdırmaz yaslanır
+  addHouseBlock(boxes, 'house-r5-w1', -350, -148, -3590, -3190, 48, 0x464a51, 'west');
+  addHouseBlock(boxes, 'house-r5-e1',  148,  350, -3590, -3190, 48, 0x4a4948, 'east');
+  addHouseBlock(boxes, 'house-r5-w2', -800, -500, -3590, -3190, 52, 0x484a50, 'east');
+  addHouseBlock(boxes, 'house-r5-e2',  500,  800, -3590, -3190, 52, 0x4d4944, 'west');
+  addHouseBlock(boxes, 'house-r5-w3', -1196, -950, -3590, -3190, 44, 0x45484e, 'east');
+  addHouseBlock(boxes, 'house-r5-e3',   950, 1196, -3590, -3190, 44, 0x484746, 'west');
+
+  // === 10. PAZAR MEYDANI PROPLARI (Satış Platformu + 9 Kafes + 7 Tezgâh Çarpışma Kutuları) ===
+  boxes.push(
+    // Ortadaki satış platformu
+    makeOccluderBox('market-platform', 'platform', 0, -2420, 104, 11, 82, 0x635243),
+    makeOccluderBox('market-platform', 'platform', 0, -2420, 114, 4,  92, 0x52453a, {
+      collidable: false,
+    }),
+    makeOccluderBox('market-platform', 'platform', -42, -2454, 6, 28, 6, 0x4a3b2e, {
+      yOffset: 11,
+      collidable: false,
+    }),
+    makeOccluderBox('market-platform', 'platform', 42, -2454, 6, 28, 6, 0x4a3b2e, {
+      yOffset: 11,
+      collidable: false,
+    }),
+    makeOccluderBox('market-platform', 'platform', 0, -2454, 94, 5, 6, 0x574636, {
+      yOffset: 37,
+      collidable: false,
+    })
+  );
+
+  for (const c of decor.cages) {
+    boxes.push(
+      makeOccluderBox(c.id, 'cage', c.x, c.z, c.size, c.height, c.size, 0x434852, {
+        occluder: false,
+        renderViaInstance: true,
+      })
+    );
+  }
+  for (const st of decor.stalls) {
+    boxes.push(
+      makeOccluderBox(st.id, 'stall', st.x, st.z, st.w, st.height, st.d, 0x6e543d, {
+        occluder: false,
+        renderViaInstance: true,
+      })
+    );
+  }
+
+  // === 11. KALE RAMPASI KORKULUKLARI VE KALE / BOSS ARENASI (y = 24 platosu) ===
+  boxes.push(
+    // 8 basamaklı rampanın yan korkulukları (rampayı z=-3590'da kale kapısına bağlar)
+    makeOccluderBox('castle-ramp-w', 'wall', -134, -3420, 28, 44, 340, 0x4c515c),
+    makeOccluderBox('castle-ramp-e', 'wall',  134, -3420, 28, 44, 340, 0x4c515c),
+    // Rampadan kale kapısı eşiğine görsel taş zemin bağlantısı
+    makeOccluderBox('castle-ramp-sill', 'floor', 0, -3600, 240, 24, 44, 0x464b56, {
+      occluder: false,
+      collidable: false,
+    }),
+
+    // Şehri kaleye bağlayan güney kale suru (2400 birim) + sis kapısı kemer kuleleri
+    makeOccluderBox('castle-wall-s-w', 'wall', -682, -3620, 1140, 116, 56, 0x434853),
+    makeOccluderBox('castle-wall-s-e', 'wall',  682, -3620, 1140, 116, 56, 0x434853),
+    makeOccluderBox('castle-gate-l',   'gate', -142, -3620, 64,   152, 76, 0x525763),
+    makeOccluderBox('castle-gate-r',   'gate',  142, -3620, 64,   152, 76, 0x525763),
+    makeOccluderBox('castle-gate-lintel', 'gate', 0, -3620, 348,  34, 64, 0x595f6c, {
+      yOffset: 112,
+      collidable: false,
+    }),
+
+    // Dinamik Sis Kapısı çarpışma duvarı (arena kilitlenince enabled=true olur, görseli bossVisual çizer)
+    makeOccluderBox('boss-fog-gate', 'fog_gate', 0, -3620, 224, 92, 24, 0x9ac6e8, {
+      id: 'boss-fog-gate',
+      yOffset: 24,
+      occluder: false,
+      enabled: false,
+      dynamicDoor: true,
+    }),
+
+    // 2400x700 Kale dış surları (y = 24 üstünde)
+    makeOccluderBox('castle-wall-n', 'wall', 0,     -4348, 2504, 112, 56,  0x3e424d, { yOffset: 24 }),
+    makeOccluderBox('castle-wall-w', 'wall', -1224, -3970, 56,   112, 756, 0x3e424d, { yOffset: 24 }),
+    makeOccluderBox('castle-wall-e', 'wall',  1224, -3970, 56,   112, 756, 0x3e424d, { yOffset: 24 }),
+
+    // Kalenin yan kanatlarındaki gri kutu burç yapıları (blockout ölçek için)
+    makeOccluderBox('castle-keep-w', 'wall', -760, -3970, 420, 96, 360, 0x424650, { yOffset: 24 }),
+    makeOccluderBox('castle-keep-e', 'wall',  760, -3970, 420, 96, 360, 0x424650, { yOffset: 24 }),
+
+    // 600x600 Kapalı Boss Arenası (x in [-300, +300], z in [-4260, -3660])
+    makeOccluderBox('arena-wall-w', 'wall', -324, -3960, 48,  100, 696, 0x484d58, { yOffset: 24 }),
+    makeOccluderBox('arena-wall-e', 'wall',  324, -3960, 48,  100, 696, 0x484d58, { yOffset: 24 }),
+    makeOccluderBox('arena-wall-n', 'wall',  0,   -4284, 696, 100, 48,  0x484d58, { yOffset: 24 }),
+
+    // Boss arenası içi köşe sütunları (savaş alanı hissiyatı için)
+    makeOccluderBox('arena-pil-sw', 'wall', -276, -3700, 24, 92, 24, 0x545966, { yOffset: 24 }),
+    makeOccluderBox('arena-pil-se', 'wall',  276, -3700, 24, 92, 24, 0x545966, { yOffset: 24 }),
+    makeOccluderBox('arena-pil-nw', 'wall', -276, -4220, 24, 92, 24, 0x545966, { yOffset: 24 }),
+    makeOccluderBox('arena-pil-ne', 'wall',  276, -4220, 24, 92, 24, 0x545966, { yOffset: 24 })
   );
 
   return Object.freeze(boxes);
 }
 
+const DECOR_INSTANCES = buildDecorInstances();
+
 export const LEVEL_1_PART_A = Object.freeze({
-  id: 'level-1-part-a',
-  name: 'Bölüm 1 — Savaş Alanı ve Yol',
+  id: 'level-1-part-b',
+  name: 'Bölüm 1 — Savaş Alanı, Yol, Şehir ve Kale',
   playableBounds: Object.freeze({
     minX: -1500,
     maxX: 1500,
-    minZ: -3000,
-    maxZ: 3000,
+    minZ: -4600,
+    maxZ: 2200,
+  }),
+  elevation: Object.freeze({
+    rampStartZ: -3260,
+    rampEndZ: -3580,
+    rampHalfWidth: 155,
+    castleY: 24,
   }),
   playerSpawn: Object.freeze({
     x: 0,
@@ -327,7 +578,7 @@ export const LEVEL_1_PART_A = Object.freeze({
       z: 1400,
       width: 1600,
       depth: 1200,
-      floorColor: 0x342d26, // Sıcak toprak-kahve tonu
+      floorColor: 0x342d26,
     }),
     road: Object.freeze({
       id: 'road',
@@ -335,7 +586,7 @@ export const LEVEL_1_PART_A = Object.freeze({
       zStart: 800,
       zEnd: -1200,
       baseWidth: 350,
-      floorColor: 0x3a3e46, // Soğuk taş grisi
+      floorColor: 0x3a3e46,
     }),
     camp: Object.freeze({
       id: 'camp',
@@ -344,7 +595,7 @@ export const LEVEL_1_PART_A = Object.freeze({
       z: -200,
       width: 650,
       depth: 380,
-      floorColor: 0x42382e, // Kamp toprağı
+      floorColor: 0x42382e,
     }),
     sidePath: Object.freeze({
       id: 'side-path',
@@ -354,7 +605,16 @@ export const LEVEL_1_PART_A = Object.freeze({
       z: 130,
       depth: 188,
       clearing: Object.freeze({ x: -980, z: 130, width: 324, depth: 320 }),
-      floorColor: 0x2e2c29, // Koyu toprak tonu
+      floorColor: 0x2e2c29,
+    }),
+    shortcutPath: Object.freeze({
+      id: 'shortcut-path',
+      label: 'Kısayol Patikası',
+      x: -300,
+      z: -1120,
+      width: 340,
+      depth: 156,
+      floorColor: 0x35373d,
     }),
     gateForecourt: Object.freeze({
       id: 'gate-forecourt',
@@ -363,17 +623,64 @@ export const LEVEL_1_PART_A = Object.freeze({
       z: -1210,
       width: 520,
       depth: 180,
-      floorColor: 0x454a54, // Açık taş döşeme
+      floorColor: 0x454a54,
+    }),
+    city: Object.freeze({
+      id: 'city',
+      label: 'Şehir',
+      x: 0,
+      z: -2420,
+      width: 2400,
+      depth: 2400,
+      floorColor: 0x383a41,
+    }),
+    mainAvenue: Object.freeze({
+      id: 'main-avenue',
+      label: 'Ana Cadde',
+      x: 0,
+      z: -2420,
+      width: 300,
+      depth: 2380,
+      floorColor: 0x464a53,
+    }),
+    marketSquare: Object.freeze({
+      id: 'market-square',
+      label: 'Pazar Meydanı',
+      x: 0,
+      z: -2420,
+      width: 700,
+      depth: 700,
+      floorColor: 0x4f473d,
+    }),
+    castle: Object.freeze({
+      id: 'castle',
+      label: 'Kale',
+      x: 0,
+      z: -3970,
+      width: 2400,
+      depth: 700,
+      y: 24,
+      floorColor: 0x343843,
+    }),
+    bossArena: Object.freeze({
+      id: 'boss-arena',
+      label: 'Boss Arenası',
+      x: 0,
+      z: -3960,
+      width: 600,
+      depth: 600,
+      y: 24,
+      floorColor: 0x414652,
     }),
   }),
-  colliders: buildStructures(),
-  decorInstances: buildDecorInstances(),
+  colliders: buildStructures(DECOR_INSTANCES),
+  decorInstances: DECOR_INSTANCES,
   interactables: Object.freeze([
     Object.freeze({
       id: 'first-sword',
       type: 'weapon_pickup',
       x: 40,
-      z: 1154,                 // Başlangıçtan (0,1400) ~249 birim uzaklıkta parlayan ceset
+      z: 1154,
       radius: 26,
       promptY: 11,
       label: 'Kılıcı Al',
@@ -384,11 +691,23 @@ export const LEVEL_1_PART_A = Object.freeze({
       id: 'side-chest',
       type: 'chest',
       x: -1020,
-      z: 130,                  // Yan yolun sonundaki yıkık kulübe önündeki sandık
+      z: 130,
       radius: 28,
       promptY: 12,
       label: 'Sandığı Aç',
       message: 'Sandık boş (test)',
+    }),
+    Object.freeze({
+      id: 'shortcut-lever',
+      type: 'shortcut_lever',
+      x: -374,
+      z: -1288,
+      maxInteractZ: -1242, // Yalnızca surların içerisinden (sokak tarafından) çekilebilir
+      radius: 26,
+      promptY: 13,
+      label: 'Kolu Çek (Kısayol)',
+      message: 'Kısayol kapısı açıldı',
+      opensColliderId: 'shortcut-gate-door',
     }),
   ]),
   checkpoints: Object.freeze([
@@ -416,12 +735,53 @@ export const LEVEL_1_PART_A = Object.freeze({
       z: -1080,
       spawnX: 0,
       spawnZ: -1080,
-      label: 'Şehir Kapısı',
+      label: 'Şehir Kapısı Önü',
+      initialActive: false,
+    }),
+    Object.freeze({
+      id: 'cp-city-inside',
+      x: 0,
+      z: -1285,
+      spawnX: 0,
+      spawnZ: -1285,
+      label: 'Şehir İçi',
+      initialActive: false,
+    }),
+    Object.freeze({
+      id: 'cp-castle-ramp',
+      x: 0,
+      z: -3150,
+      spawnX: 0,
+      spawnZ: -3150,
+      label: 'Kale Rampası',
       initialActive: false,
     }),
   ]),
+  boss: Object.freeze({
+    id: 'havari-boss',
+    name: 'Havari',
+    x: 0,
+    y: 24,
+    z: -3960,
+    maxHp: 300,
+    radius: 7.5,
+    height: 38,
+    defeatMessage: 'Havari yenildi (test)',
+    arena: Object.freeze({
+      minX: -300,
+      maxX: 300,
+      minZ: -4260,
+      maxZ: -3660,
+      gateZ: -3620,
+      triggerZ: -3648, // Sis kapısından içeride — geçilince kapı arkadan kapanır
+      gateWidth: 220,
+      gateHeight: 92,
+      floorY: 24,
+      gateColliderId: 'boss-fog-gate',
+    }),
+  }),
   enemies: Object.freeze([
-    // Kılıç alınınca yakındaki 3 cesetten yerden doğan iskeletler (1 sn doğma animasyonu)
+    // --- AŞAMA 4A DÜŞMANLARI (Savaş alanı & Yol) ---
     Object.freeze({
       id: 'ambush-skel-1',
       type: 'skeleton',
@@ -446,13 +806,54 @@ export const LEVEL_1_PART_A = Object.freeze({
       startDormant: true,
       triggerGroup: 'battlefield_ambush',
     }),
-    // Yoldaki 1. grup: 2 iskelet
     Object.freeze({ id: 'road-skel-1',   type: 'skeleton', x: -168, z: 490 }),
     Object.freeze({ id: 'road-skel-2',   type: 'skeleton', x: -112, z: 460 }),
-    // Yoldaki 2. grup: 1 zombi + 1 iskelet
     Object.freeze({ id: 'road-zombie-1', type: 'zombie',   x: 150,  z: -670 }),
     Object.freeze({ id: 'road-skel-3',   type: 'skeleton', x: 202,  z: -625 }),
-    // Yan yolda sandığı koruyan 1 zombi
     Object.freeze({ id: 'side-zombie-1', type: 'zombie',   x: -915, z: 135 }),
+
+    // --- AŞAMA 4B DÜŞMANLARI (Sadece Asker: iskelet/zombi yok) ---
+    // Şehir kapısında 2 asker
+    Object.freeze({ id: 'city-gate-sol-1', type: 'soldier', x: -68, z: -1460 }),
+    Object.freeze({ id: 'city-gate-sol-2', type: 'soldier', x:  68, z: -1460 }),
+    // Ana caddede 2 devriye asker
+    Object.freeze({
+      id: 'city-ave-patrol-1',
+      type: 'soldier',
+      x: -62,
+      z: -1660,
+      patrolPoints: Object.freeze([
+        Object.freeze({ x: -62, z: -1620 }),
+        Object.freeze({ x: -62, z: -1990 }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'city-ave-patrol-2',
+      type: 'soldier',
+      x: 62,
+      z: -1950,
+      patrolPoints: Object.freeze([
+        Object.freeze({ x: 62, z: -1990 }),
+        Object.freeze({ x: 62, z: -1620 }),
+      ]),
+    }),
+    // Pazar meydanında 3 asker (2 yerinde bekler, 1 devriye)
+    Object.freeze({ id: 'city-mkt-guard-1', type: 'soldier', x: -95, z: -2490 }),
+    Object.freeze({ id: 'city-mkt-guard-2', type: 'soldier', x:  95, z: -2490 }),
+    Object.freeze({
+      id: 'city-mkt-patrol-1',
+      type: 'soldier',
+      x: -150,
+      z: -2255,
+      patrolPoints: Object.freeze([
+        Object.freeze({ x: -155, z: -2255 }),
+        Object.freeze({ x:  155, z: -2255 }),
+      ]),
+    }),
+    // Kale rampasında 2 asker
+    Object.freeze({ id: 'castle-ramp-sol-1', type: 'soldier', x: -55, z: -3390 }),
+    Object.freeze({ id: 'castle-ramp-sol-2', type: 'soldier', x:  55, z: -3490 }),
   ]),
 });
+
+export const LEVEL_1_DATA = LEVEL_1_PART_A;

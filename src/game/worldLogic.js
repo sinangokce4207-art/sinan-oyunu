@@ -1,3 +1,5 @@
+import { getGroundHeightAt } from './levelData.js';
+
 // Saf oyun mantığı (DOM ve Three.js bağımlılığı içermez).
 // Koordinat düzeni:
 //   +X = ekran sağı, -X = ekran solu
@@ -14,10 +16,11 @@ export function normalizeAngleDelta(angle) {
   return diff;
 }
 
-function makeBoxCollider({ x, z, width, height, depth, kind, color, label }) {
+function makeBoxCollider({ id, x, z, width, height, depth, kind, color, label, enabled = true, dynamicDoor = false }) {
   const halfW = width * 0.5;
   const halfD = depth * 0.5;
   return {
+    id: id || '',
     x,
     z,
     width,
@@ -30,6 +33,8 @@ function makeBoxCollider({ x, z, width, height, depth, kind, color, label }) {
     kind,
     color,
     label: label || '',
+    enabled: enabled !== false,
+    dynamicDoor: Boolean(dynamicDoor),
   };
 }
 
@@ -41,6 +46,7 @@ export function createWorldState(config) {
       if (box.collidable === false) continue;
       colliders.push(
         makeBoxCollider({
+          id: box.id,
           x: box.x,
           z: box.z,
           width: box.width,
@@ -48,6 +54,8 @@ export function createWorldState(config) {
           depth: box.depth,
           kind: box.kind || 'obstacle',
           color: box.color ?? config.renderer.obstacleColor,
+          enabled: box.enabled !== false,
+          dynamicDoor: Boolean(box.dynamicDoor),
         })
       );
     }
@@ -102,15 +110,20 @@ export function createWorldState(config) {
     maxZ: pb.maxZ - radius,
   };
 
+  const spawnX = config.character.spawnX;
+  const spawnZ = config.character.spawnZ;
+
   return {
     worldHalfW,
     worldHalfD,
     playableBounds: pb,
     bounds,
+    levelRef: config.level || null,
     colliders,
     character: {
-      x: config.character.spawnX,
-      z: config.character.spawnZ,
+      x: spawnX,
+      y: getGroundHeightAt(spawnX, spawnZ, config.level),
+      z: spawnZ,
       vx: 0,
       vz: 0,
       yaw: config.character.initialYaw,
@@ -120,6 +133,21 @@ export function createWorldState(config) {
       moveMagnitude: 0,
     },
   };
+}
+
+export function getColliderById(worldState, id) {
+  if (!worldState?.colliders || !id) return null;
+  for (let i = 0; i < worldState.colliders.length; i++) {
+    if (worldState.colliders[i].id === id) return worldState.colliders[i];
+  }
+  return null;
+}
+
+export function setColliderEnabled(worldState, id, enabled) {
+  const box = getColliderById(worldState, id);
+  if (!box) return false;
+  box.enabled = Boolean(enabled);
+  return true;
 }
 
 export function clampEntityToBounds(entity, worldState) {
@@ -140,6 +168,7 @@ export function resolveCircleAabbCollisions(entity, colliders) {
   for (let pass = 0; pass < 3; pass++) {
     for (let i = 0; i < colliders.length; i++) {
       const box = colliders[i];
+      if (box.enabled === false) continue;
       const closestX = clamp(entity.x, box.minX, box.maxX);
       const closestZ = clamp(entity.z, box.minZ, box.maxZ);
       const dx = entity.x - closestX;
@@ -205,9 +234,13 @@ export function resolveCircleCircleCollisions(entity, circleTargets) {
 }
 
 export function stepWorld(worldState, inputMove, dt, config, motionOptions = null) {
-  if (dt <= 0) return;
-
   const char = worldState.character;
+  const level = worldState.levelRef || config.level;
+  if (dt <= 0) {
+    char.y = getGroundHeightAt(char.x, char.z, level);
+    return;
+  }
+
   const speedMultiplier = motionOptions?.speedMultiplier ?? 1;
   const canTurn = motionOptions?.canTurn ?? true;
   const overrideVelocity = motionOptions?.overrideVelocity ?? null;
@@ -215,6 +248,7 @@ export function stepWorld(worldState, inputMove, dt, config, motionOptions = nul
   const extraVelocity = motionOptions?.extraVelocity ?? null;
   const activeDummies = motionOptions?.activeDummies ?? null;
   const activeEnemies = motionOptions?.activeEnemies ?? null;
+  const activeBoss = motionOptions?.activeBoss ?? null;
 
   let mx = inputMove.x || 0;
   let my = inputMove.y || 0;
@@ -256,14 +290,22 @@ export function stepWorld(worldState, inputMove, dt, config, motionOptions = nul
       resolveCircleAabbCollisions(char, worldState.colliders);
       resolveCircleCircleCollisions(char, activeDummies);
       resolveCircleCircleCollisions(char, activeEnemies);
+      if (activeBoss && activeBoss.alive) {
+        resolveCircleSeparationPair(char, activeBoss, 1, 0);
+      }
       clampEntityToBounds(char, worldState);
     }
   } else {
     resolveCircleAabbCollisions(char, worldState.colliders);
     resolveCircleCircleCollisions(char, activeDummies);
     resolveCircleCircleCollisions(char, activeEnemies);
+    if (activeBoss && activeBoss.alive) {
+      resolveCircleSeparationPair(char, activeBoss, 1, 0);
+    }
     clampEntityToBounds(char, worldState);
   }
+
+  char.y = getGroundHeightAt(char.x, char.z, level);
 
   if (canTurn) {
     if (overrideTargetYaw !== null && overrideTargetYaw !== undefined) {

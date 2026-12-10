@@ -168,7 +168,8 @@ export function createVfxManager() {
 
   function spawnDefeatBurst({ x, y = 10, z, isEnemy = false }) {
     const colorHex = isEnemy ? 0xebe3d3 : 0xb88644;
-    spawnRing(x, 1.5, z, colorHex, 2.5, 16, 0.28, -Math.PI * 0.5);
+    const baseGroundY = Math.max(0, y - 8);
+    spawnRing(x, baseGroundY + 1.5, z, colorHex, 2.5, 16, 0.28, -Math.PI * 0.5);
 
     for (let i = 0; i < 16; i++) {
       const s = acquireSpark();
@@ -194,7 +195,7 @@ export function createVfxManager() {
     }
   }
 
-  function spawnRollDust({ x, z, dirX = 0, dirZ = -1 }) {
+  function spawnRollDust({ x, y = 0, z, dirX = 0, dirZ = -1 }) {
     const backAng = Math.atan2(-dirX, -dirZ);
     for (let i = 0; i < 6; i++) {
       const s = acquireSpark();
@@ -207,7 +208,7 @@ export function createVfxManager() {
       s.gravity = 12;
       s.baseScale = 0.72;
       s.x = x + (Math.random() - 0.5) * 3.2;
-      s.y = 1.2 + Math.random() * 1.2;
+      s.y = y + 1.2 + Math.random() * 1.2;
       s.z = z + (Math.random() - 0.5) * 3.2;
       s.vx = Math.sin(a) * spd;
       s.vy = 6 + Math.random() * 10;
@@ -220,8 +221,8 @@ export function createVfxManager() {
     }
   }
 
-  function spawnEvadeRing({ x, z }) {
-    spawnRing(x, 1.4, z, 0x7fd4ff, 3.5, 16.5, 0.26, -Math.PI * 0.5);
+  function spawnEvadeRing({ x, y = 0, z }) {
+    spawnRing(x, y + 1.4, z, 0x7fd4ff, 3.5, 16.5, 0.26, -Math.PI * 0.5);
   }
 
   function spawnShieldBlock({ x, y = 10, z, dirX = 0, dirZ = 1 }) {

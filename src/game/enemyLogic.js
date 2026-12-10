@@ -1,3 +1,4 @@
+import { getGroundHeightAt } from './levelData.js';
 import {
   clampEntityToBounds,
   normalizeAngleDelta,
@@ -7,15 +8,16 @@ import {
 
 // Saf düşman yapay zekası (DOM ve Three.js bağımlılığı içermez):
 // Durumlar:
-//   idle -> alert -> chase / wait -> windup -> attack (-> comboGap -> attack) -> recovery -> retreat -> chase
+//   idle / patrol -> alert -> chase / wait -> windup -> attack (-> comboGap -> attack) -> recovery -> retreat -> chase
 //   Darbeyle bozulma / kalkan kırılması -> stagger -> chase
-//   Takip sınırı aşılırsa veya oyuncu ölürse -> return (can + kalkan yenilenip başa döner)
+//   Takip sınırı aşılırsa veya oyuncu ölürse -> return (can + kalkan yenilenip başa / devriyeye döner)
 //   Can 0 olunca -> dying (1 sn yıkılıp kaybolma) -> dead
 
 export const ENEMY_STATE_LABELS = Object.freeze({
   dormant: 'Gizli',
   emerging: 'Yerden çıkıyor',
   idle: 'Bekleme',
+  patrol: 'Devriye',
   alert: 'Fark etme',
   chase: 'Kovalama',
   wait: 'Sıra bekliyor',
@@ -44,14 +46,36 @@ function turnToward(entity, targetYaw, turnSpeed, dt) {
   entity.yaw += delta * alpha;
 }
 
+function distanceToSegmentXZ(px, pz, ax, az, bx, bz) {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const lenSq = vx * vx + vz * vz;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, pz - az);
+  const t = clamp(((px - ax) * vx + (pz - az) * vz) / lenSq, 0, 1);
+  const cx = ax + vx * t;
+  const cz = az + vz * t;
+  return Math.hypot(px - cx, pz - cz);
+}
+
 export function createEnemiesState(config) {
   const types = config.enemies.types;
+  const level = config.level || null;
+
   return config.enemies.spawns.map((spawn, idx) => {
     const spec = types[spawn.type];
     if (!spec) {
       throw new Error(`Bilinmeyen düşman tipi: ${spawn.type}`);
     }
     const startDormant = Boolean(spawn.startDormant);
+    const patrolPoints =
+      Array.isArray(spawn.patrolPoints) && spawn.patrolPoints.length >= 2
+        ? spawn.patrolPoints.map((pt) => ({ x: pt.x, z: pt.z }))
+        : null;
+
+    let initialState = 'idle';
+    if (startDormant) initialState = 'dormant';
+    else if (patrolPoints) initialState = 'patrol';
+
     return {
       id: spawn.id,
       typeId: spec.id,
@@ -60,8 +84,11 @@ export function createEnemiesState(config) {
       spawnX: spawn.x,
       spawnZ: spawn.z,
       x: spawn.x,
+      y: getGroundHeightAt(spawn.x, spawn.z, level),
       z: spawn.z,
-      yaw: Math.PI * 0.02 * ((idx % 3) - 1),
+      yaw: patrolPoints
+        ? Math.atan2(patrolPoints[1].x - spawn.x, patrolPoints[1].z - spawn.z)
+        : Math.PI * 0.02 * ((idx % 3) - 1),
       radius: spec.radius,
       height: spec.height,
       hp: spec.maxHp,
@@ -74,7 +101,10 @@ export function createEnemiesState(config) {
       triggered: !startDormant,
       triggerGroup: spawn.triggerGroup || null,
       emergeProgress: startDormant ? 0 : 1,
-      state: startDormant ? 'dormant' : 'idle',
+      patrolPoints,
+      patrolIndex: patrolPoints ? 1 : 0,
+      patrolPauseTimer: 0,
+      state: initialState,
       stateTimer: 0,
       stateDuration: 0,
       strafeDir: idx % 2 === 0 ? 1 : -1,
@@ -107,6 +137,7 @@ export function createEnemiesState(config) {
 
 export function triggerDormantEnemies(enemies, groupId, config) {
   const emergeDurSec = (config.enemies.emergeDurationMs ?? 1000) / 1000;
+  const level = config.level || null;
   const awakened = [];
 
   for (let i = 0; i < enemies.length; i++) {
@@ -116,6 +147,7 @@ export function triggerDormantEnemies(enemies, groupId, config) {
 
     e.x = e.spawnX;
     e.z = e.spawnZ;
+    e.y = getGroundHeightAt(e.x, e.z, level);
     e.hp = e.maxHp;
     e.hasTakenDamage = false;
     e.alive = true;
@@ -138,6 +170,7 @@ export function triggerDormantEnemies(enemies, groupId, config) {
 
 export function resetEnemiesOnPlayerRespawn(enemies, config) {
   const respawnDead = config.combat.death.respawnEnemiesOnPlayerDeath;
+  const level = config.level || null;
 
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
@@ -168,14 +201,19 @@ export function resetEnemiesOnPlayerRespawn(enemies, config) {
 
     e.x = e.spawnX;
     e.z = e.spawnZ;
-    e.yaw = Math.PI * 0.02 * ((i % 3) - 1);
+    e.y = getGroundHeightAt(e.x, e.z, level);
+    e.yaw = e.patrolPoints
+      ? Math.atan2(e.patrolPoints[1].x - e.spawnX, e.patrolPoints[1].z - e.spawnZ)
+      : Math.PI * 0.02 * ((i % 3) - 1);
     e.hp = e.maxHp;
     e.hasTakenDamage = false;
     e.alive = true;
     e.visible = true;
     e.sleeping = false;
     e.emergeProgress = 1;
-    e.state = 'idle';
+    e.patrolIndex = e.patrolPoints ? 1 : 0;
+    e.patrolPauseTimer = 0;
+    e.state = e.patrolPoints ? 'patrol' : 'idle';
     e.stateTimer = 0;
     e.stateDuration = 0;
     e.waitTimer = 0;
@@ -446,7 +484,7 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
         e.kbVx = 0;
         e.kbVz = 0;
         if (e.state === 'windup' || e.state === 'attack' || e.state === 'comboGap') {
-          enterState(e, 'idle', 0);
+          enterState(e, e.patrolPoints ? 'patrol' : 'idle', 0);
         }
       }
       continue;
@@ -495,6 +533,10 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
     _tokenCandidates.splice(bestIdx, 1);
   }
 
+  const level = worldState.levelRef || config.level;
+  const patrolSpeedRatio = config.enemies.patrolSpeedRatio ?? 0.58;
+  const patrolWaitSec = (config.enemies.patrolWaitMs ?? 650) / 1000;
+
   // 2) Uyanık düşmanların yapay zekası
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
@@ -516,6 +558,7 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
         e.kbVz *= damp;
         resolveCircleAabbCollisions(e, worldState.colliders);
         clampEntityToBounds(e, worldState);
+        e.y = getGroundHeightAt(e.x, e.z, level);
       }
 
       if (e.deathTimer >= e.deathFadeDuration) {
@@ -548,9 +591,16 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
     const distToPlayer = Math.hypot(dxP, dzP);
     const toPlayerYaw = distToPlayer > 1e-4 ? Math.atan2(dxP, dzP) : e.yaw;
 
-    const dxHome = e.spawnX - e.x;
-    const dzHome = e.spawnZ - e.z;
-    const distFromHome = Math.hypot(dxHome, dzHome);
+    const distFromHome = e.patrolPoints
+      ? distanceToSegmentXZ(
+          e.x,
+          e.z,
+          e.patrolPoints[0].x,
+          e.patrolPoints[0].z,
+          e.patrolPoints[1].x,
+          e.patrolPoints[1].z
+        )
+      : Math.hypot(e.spawnX - e.x, e.spawnZ - e.z);
 
     const outOfLeash = !playerAlive || distFromHome > spec.leashRange || distToPlayer > spec.leashRange;
 
@@ -566,6 +616,34 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
     } else if (e.state === 'idle') {
       if (playerAlive && distToPlayer <= spec.detectRange && distFromHome <= spec.leashRange) {
         enterState(e, 'alert', spec.alertDurationMs / 1000);
+      }
+    } else if (e.state === 'patrol') {
+      if (playerAlive && distToPlayer <= spec.detectRange && distFromHome <= spec.leashRange) {
+        enterState(e, 'alert', spec.alertDurationMs / 1000);
+      } else if (e.patrolPoints && e.patrolPoints.length >= 2) {
+        const pt = e.patrolPoints[e.patrolIndex];
+        const dxW = pt.x - e.x;
+        const dzW = pt.z - e.z;
+        const distW = Math.hypot(dxW, dzW);
+
+        if (e.patrolPauseTimer > 0) {
+          e.patrolPauseTimer = Math.max(0, e.patrolPauseTimer - simDt);
+          if (distW > 1e-3) {
+            turnToward(e, Math.atan2(dxW, dzW), 6, simDt);
+          }
+        } else if (distW <= 3.0) {
+          e.x = pt.x;
+          e.z = pt.z;
+          e.patrolIndex = (e.patrolIndex + 1) % e.patrolPoints.length;
+          e.patrolPauseTimer = patrolWaitSec;
+        } else {
+          const targetYaw = Math.atan2(dxW, dzW);
+          turnToward(e, targetYaw, 7.5, simDt);
+          const spd = spec.moveSpeed * patrolSpeedRatio;
+          e.x += (dxW / distW) * spd * simDt;
+          e.z += (dzW / distW) * spd * simDt;
+          e.moveSpeedNow = spd;
+        }
       }
     } else if (e.state === 'alert') {
       turnToward(e, toPlayerYaw, 10, simDt);
@@ -779,18 +857,30 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
       const returnSpd = spec.moveSpeed * 1.1;
       e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.8 * simDt);
 
-      if (distFromHome <= 3.5) {
-        e.x = e.spawnX;
-        e.z = e.spawnZ;
+      const retX = e.patrolPoints ? e.patrolPoints[0].x : e.spawnX;
+      const retZ = e.patrolPoints ? e.patrolPoints[0].z : e.spawnZ;
+      const dxRet = retX - e.x;
+      const dzRet = retZ - e.z;
+      const distRet = Math.hypot(dxRet, dzRet);
+
+      if (distRet <= 3.5) {
+        e.x = retX;
+        e.z = retZ;
         e.hp = e.maxHp;
         e.hasTakenDamage = false;
         e.shieldBroken = false;
-        enterState(e, 'idle', 0);
+        if (e.patrolPoints) {
+          e.patrolIndex = 1;
+          e.patrolPauseTimer = 0.25;
+          enterState(e, 'patrol', 0);
+        } else {
+          enterState(e, 'idle', 0);
+        }
       } else {
-        const homeYaw = Math.atan2(dxHome, dzHome);
+        const homeYaw = Math.atan2(dxRet, dzRet);
         turnToward(e, homeYaw, 9, simDt);
-        const nx = dxHome / distFromHome;
-        const nz = dzHome / distFromHome;
+        const nx = dxRet / distRet;
+        const nz = dzRet / distRet;
         e.x += nx * returnSpd * simDt;
         e.z += nz * returnSpd * simDt;
         e.moveSpeedNow = returnSpd;
@@ -800,6 +890,8 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
 
   // 3) Basit itme / ayırma: yalnızca uyanık (awake) düşmanlar üzerinden çalışır
   const dummies = combatState.dummies;
+  const activeBoss = combatState.bossState?.boss?.alive ? combatState.bossState.boss : null;
+
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < _awakeAliveList.length; i++) {
       const a = _awakeAliveList[i];
@@ -811,6 +903,10 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
       for (let d = 0; d < dummies.length; d++) {
         if (!dummies[d].alive) continue;
         resolveCircleSeparationPair(a, dummies[d], 1, 0);
+      }
+
+      if (activeBoss) {
+        resolveCircleSeparationPair(a, activeBoss, 1, 0);
       }
 
       if (playerAlive) {
@@ -825,6 +921,14 @@ export function stepEnemies(enemies, worldState, combatState, simDt, config) {
       resolveCircleAabbCollisions(char, worldState.colliders);
       clampEntityToBounds(char, worldState);
     }
+  }
+
+  for (let i = 0; i < _awakeAliveList.length; i++) {
+    const a = _awakeAliveList[i];
+    a.y = getGroundHeightAt(a.x, a.z, level);
+  }
+  if (playerAlive) {
+    char.y = getGroundHeightAt(char.x, char.z, level);
   }
 
   return events;

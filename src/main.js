@@ -9,7 +9,8 @@ import {
   toggleLockOn,
   tryInteract,
 } from './game/combatLogic.js';
-import { createWorldState, stepWorld } from './game/worldLogic.js';
+import { getGroundHeightAt } from './game/levelData.js';
+import { createWorldState, getColliderById, stepWorld } from './game/worldLogic.js';
 import { createInputManager } from './input/inputManager.js';
 import { createCameraController } from './render/cameraController.js';
 import {
@@ -18,6 +19,57 @@ import {
 } from './render/sceneRenderer.js';
 import { createHud } from './ui/hud.js';
 import { createMapOverlay } from './ui/mapOverlay.js';
+
+const TEST_ZONE_PRESETS = Object.freeze({
+  city: Object.freeze({ x: 0, z: -1285, yaw: Math.PI }),
+  shortcut: Object.freeze({ x: -420, z: -1310, yaw: 0 }),
+  market: Object.freeze({ x: 0, z: -2140, yaw: Math.PI }),
+  ramp: Object.freeze({ x: 0, z: -3150, yaw: Math.PI }),
+  boss: Object.freeze({ x: 0, z: -3600, yaw: Math.PI }),
+});
+
+function applyOptionalTestZone(worldState, combatState, cameraController) {
+  const params = new URLSearchParams(window.location.search);
+  const key = params.get('testZone');
+  if (!key || !TEST_ZONE_PRESETS[key]) return;
+
+  const preset = TEST_ZONE_PRESETS[key];
+  const char = worldState.character;
+  char.x = preset.x;
+  char.z = preset.z;
+  char.y = getGroundHeightAt(preset.x, preset.z, CONFIG.level);
+  char.yaw = preset.yaw;
+
+  combatState.player.hasWeapon = true;
+  const firstSword = combatState.interactables.find((it) => it.id === 'first-sword');
+  if (firstSword) firstSword.consumed = true;
+
+  if (key === 'ramp' || key === 'boss') {
+    const rampCp = combatState.checkpoints.find((c) => c.id === 'cp-castle-ramp');
+    if (rampCp) {
+      for (const c of combatState.checkpoints) c.activated = c.id === rampCp.id;
+      combatState.activeCheckpoint = {
+        id: rampCp.id,
+        x: rampCp.spawnX,
+        z: rampCp.spawnZ,
+        label: rampCp.label,
+      };
+    }
+  } else if (key === 'city' || key === 'shortcut' || key === 'market') {
+    const cityCp = combatState.checkpoints.find((c) => c.id === 'cp-city-inside');
+    if (cityCp) {
+      for (const c of combatState.checkpoints) c.activated = c.id === cityCp.id;
+      combatState.activeCheckpoint = {
+        id: cityCp.id,
+        x: cityCp.spawnX,
+        z: cityCp.spawnZ,
+        label: cityCp.label,
+      };
+    }
+  }
+
+  cameraController.snapTo(char.x, char.z, char.y);
+}
 
 function bootstrap() {
   const canvas = document.getElementById('game-canvas');
@@ -30,6 +82,8 @@ function bootstrap() {
   let debugMode = Boolean(CONFIG.debug.enabledByDefault);
 
   const cameraController = createCameraController(CONFIG, viewWidth / viewHeight);
+  applyOptionalTestZone(worldState, combatState, cameraController);
+
   const sceneRenderer = createSceneRenderer(canvas, CONFIG, worldState, combatState);
 
   const mapOverlay = createMapOverlay({
@@ -74,6 +128,7 @@ function bootstrap() {
 
     if (res.sound === 'pickup') soundEngine.playPickup();
     else if (res.sound === 'chest') soundEngine.playChestOpen();
+    else if (res.sound === 'gate') soundEngine.playGateOpen();
     else soundEngine.playInteract();
 
     if (res.toast) {
@@ -86,7 +141,7 @@ function bootstrap() {
         const sk = res.spawnedEnemies[i];
         sceneRenderer.vfx.spawnDefeatBurst({
           x: sk.x,
-          y: 2,
+          y: (sk.y || 0) + 2,
           z: sk.z,
           isEnemy: true,
         });
@@ -171,12 +226,16 @@ function bootstrap() {
     get() {
       const cam = cameraController.getState();
       const fpsInfo = hud.getFpsState();
+      const shortcutDoor = getColliderById(worldState, 'shortcut-gate-door');
+      const bs = combatState.bossState;
       return {
         debugMode,
         mapVisible: mapOverlay.isVisible(),
         occludedCount: sceneRenderer.getOccludedCount(),
+        shortcutGateOpen: shortcutDoor ? shortcutDoor.enabled === false : false,
         character: {
           x: worldState.character.x,
+          y: worldState.character.y || 0,
           z: worldState.character.z,
           yaw: worldState.character.yaw,
           radius: worldState.character.radius,
@@ -213,9 +272,11 @@ function bootstrap() {
           id: it.id,
           type: it.type,
           x: it.x,
+          y: it.y || 0,
           z: it.z,
           consumed: it.consumed,
           opened: it.opened,
+          toggled: it.toggled,
         })),
         dummies: combatState.dummies.map((d) => ({
           id: d.id,
@@ -230,6 +291,7 @@ function bootstrap() {
           typeId: e.typeId,
           name: e.name,
           x: e.x,
+          y: e.y || 0,
           z: e.z,
           hp: e.hp,
           alive: e.alive,
@@ -242,6 +304,23 @@ function bootstrap() {
           state: e.state,
           hasTakenDamage: e.hasTakenDamage,
         })),
+        boss: bs
+          ? {
+              id: bs.boss.id,
+              name: bs.boss.name,
+              hp: bs.boss.hp,
+              maxHp: bs.boss.maxHp,
+              alive: bs.boss.alive,
+              state: bs.boss.state,
+              x: bs.boss.x,
+              y: bs.boss.y,
+              z: bs.boss.z,
+              arenaLocked: bs.arena.locked,
+              fogVisible: bs.arena.fogVisible,
+              defeated: bs.arena.defeated,
+              cameraZoomActive: bs.arena.cameraZoomActive,
+            }
+          : null,
         fps: fpsInfo,
       };
     },
@@ -366,10 +445,23 @@ function bootstrap() {
           z: ev.z,
           isEnemy: ev.type === 'enemyDefeated',
         });
+      } else if (ev.type === 'bossArenaEntered') {
+        soundEngine.playFogSeal();
+        hud.showToast(ev.name || 'Havari', 'boss-victory', 1.8);
+      } else if (ev.type === 'bossDefeated') {
+        soundEngine.playBossDefeat();
+        sceneRenderer.vfx.spawnDefeatBurst({
+          x: ev.x,
+          y: ev.y || 34,
+          z: ev.z,
+          isEnemy: true,
+        });
+        hud.showToast(ev.message || CONFIG.boss.defeatMessage, 'boss-victory', 4.5);
       } else if (ev.type === 'roll') {
         soundEngine.playRoll();
         sceneRenderer.vfx.spawnRollDust({
           x: ev.x ?? worldState.character.x,
+          y: worldState.character.y || 0,
           z: ev.z ?? worldState.character.z,
           dirX: ev.dirX ?? Math.sin(worldState.character.yaw),
           dirZ: ev.dirZ ?? Math.cos(worldState.character.yaw),
@@ -382,6 +474,7 @@ function bootstrap() {
         soundEngine.playEvade();
         sceneRenderer.vfx.spawnEvadeRing({
           x: worldState.character.x,
+          y: worldState.character.y || 0,
           z: worldState.character.z,
         });
         hud.showToast('SIYRILDI', 'evade', 1.0);
@@ -392,7 +485,7 @@ function bootstrap() {
       } else if (ev.type === 'playerDied') {
         soundEngine.playPlayerDeath();
       } else if (ev.type === 'playerRespawned') {
-        cameraController.snapTo(ev.x, ev.z);
+        cameraController.snapTo(ev.x, ev.z, ev.y ?? worldState.character.y ?? 0);
       } else if (ev.type === 'checkpointActivated') {
         soundEngine.playCheckpoint();
         hud.showToast('Kontrol Noktası Kaydedildi', 'checkpoint', 1.5);
@@ -403,7 +496,7 @@ function bootstrap() {
       }
     }
 
-    // Odaklanılan düşmana doğru hafif kamera kayması
+    // Odaklanılan düşmana/bossa doğru hafif kamera kayması + boss arenası otomatik uzaklaşması
     let camTargetX = worldState.character.x;
     let camTargetZ = worldState.character.z;
     const lockedEnemy = getLockedEnemy(combatState);
@@ -421,12 +514,14 @@ function bootstrap() {
       camTargetZ += leadZ;
     }
 
-    cameraController.update(camTargetX, camTargetZ, simDt, rawDt);
+    cameraController.setBossArenaZoom(Boolean(combatState.bossState?.arena?.cameraZoomActive));
+    cameraController.update(camTargetX, camTargetZ, simDt, rawDt, worldState.character.y || 0);
     sceneRenderer.render(cameraController.camera, worldState.character, combatState, debugMode, simDt, rawDt);
 
     hud.updateFps(nowMs);
     hud.updateJoystick(input.getJoystickVisualState());
     hud.updatePlayerHealth(combatState.player, CONFIG, rawDt);
+    hud.updateBossHealth(combatState.bossState, rawDt);
     hud.updateStamina(combatState.stamina, combatState, CONFIG, rawDt);
     hud.updateComboDots(combatState, rawDt);
     hud.updateWorldOverlay(
@@ -439,7 +534,8 @@ function bootstrap() {
       rawDt,
       combatState.lockOn.targetId,
       combatState.interactables,
-      combatState.nearestInteractableId
+      combatState.nearestInteractableId,
+      combatState.bossState
     );
     mapOverlay.render(worldState, combatState);
 

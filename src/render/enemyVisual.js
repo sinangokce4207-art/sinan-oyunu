@@ -529,7 +529,7 @@ export function createEnemyVisuals(config, enemies) {
         }
       }
 
-      entry.root.position.set(e.x, 0, e.z);
+      entry.root.position.set(e.x, e.y || 0, e.z);
       entry.root.rotation.y = e.yaw;
       entry.detectLoop.visible = Boolean(debugMode && e.alive && e.state !== 'emerging');
 

@@ -258,6 +258,17 @@ export function createLevelVisual(config, interactables = []) {
   clearMesh.receiveShadow = true;
   group.add(clearMesh);
 
+  if (level.zones.shortcutPath) {
+    const zShort = level.zones.shortcutPath;
+    const shortGeo = trackGeo(new THREE.PlaneGeometry(zShort.width, zShort.depth));
+    shortGeo.rotateX(-Math.PI * 0.5);
+    const shortMat = trackMat(new THREE.MeshStandardMaterial({ color: zShort.floorColor, roughness: 0.95, metalness: 0.04 }));
+    const shortMesh = new THREE.Mesh(shortGeo, shortMat);
+    shortMesh.position.set(zShort.x, 0.055, zShort.z);
+    shortMesh.receiveShadow = true;
+    group.add(shortMesh);
+  }
+
   const zFore = level.zones.gateForecourt;
   const foreGeo = trackGeo(new THREE.PlaneGeometry(zFore.width, zFore.depth));
   foreGeo.rotateX(-Math.PI * 0.5);
@@ -267,7 +278,63 @@ export function createLevelVisual(config, interactables = []) {
   foreMesh.receiveShadow = true;
   group.add(foreMesh);
 
-  // Oynanabilir 3000x6000 bölge dış çerçeve çizgisi
+  // Aşama 4B zeminleri: Şehir, Ana Cadde, Pazar Meydanı, Kale platosu ve Boss Arenası
+  if (level.zones.city) {
+    const zCity = level.zones.city;
+    const cityGeo = trackGeo(new THREE.PlaneGeometry(zCity.width, zCity.depth));
+    cityGeo.rotateX(-Math.PI * 0.5);
+    const cityMat = trackMat(new THREE.MeshStandardMaterial({ color: zCity.floorColor, roughness: 0.96, metalness: 0.03 }));
+    const cityMesh = new THREE.Mesh(cityGeo, cityMat);
+    cityMesh.position.set(zCity.x, 0.035, zCity.z);
+    cityMesh.receiveShadow = true;
+    group.add(cityMesh);
+  }
+
+  if (level.zones.mainAvenue) {
+    const zAve = level.zones.mainAvenue;
+    const aveGeo = trackGeo(new THREE.PlaneGeometry(zAve.width, zAve.depth));
+    aveGeo.rotateX(-Math.PI * 0.5);
+    const aveMat = trackMat(new THREE.MeshStandardMaterial({ color: zAve.floorColor, roughness: 0.9, metalness: 0.05 }));
+    const aveMesh = new THREE.Mesh(aveGeo, aveMat);
+    aveMesh.position.set(zAve.x, 0.055, zAve.z);
+    aveMesh.receiveShadow = true;
+    group.add(aveMesh);
+  }
+
+  if (level.zones.marketSquare) {
+    const zMkt = level.zones.marketSquare;
+    const mktGeo = trackGeo(new THREE.PlaneGeometry(zMkt.width, zMkt.depth));
+    mktGeo.rotateX(-Math.PI * 0.5);
+    const mktMat = trackMat(new THREE.MeshStandardMaterial({ color: zMkt.floorColor, roughness: 0.93, metalness: 0.04 }));
+    const mktMesh = new THREE.Mesh(mktGeo, mktMat);
+    mktMesh.position.set(zMkt.x, 0.072, zMkt.z);
+    mktMesh.receiveShadow = true;
+    group.add(mktMesh);
+  }
+
+  if (level.zones.castle) {
+    const zCast = level.zones.castle;
+    const castY = zCast.y || 24;
+    const castGeo = trackGeo(new THREE.BoxGeometry(zCast.width, castY, zCast.depth));
+    const castMat = trackMat(new THREE.MeshStandardMaterial({ color: zCast.floorColor, roughness: 0.94, metalness: 0.05 }));
+    const castMesh = new THREE.Mesh(castGeo, castMat);
+    castMesh.position.set(zCast.x, castY * 0.5, zCast.z);
+    castMesh.receiveShadow = true;
+    group.add(castMesh);
+  }
+
+  if (level.zones.bossArena) {
+    const zArena = level.zones.bossArena;
+    const arenaGeo = trackGeo(new THREE.PlaneGeometry(zArena.width, zArena.depth));
+    arenaGeo.rotateX(-Math.PI * 0.5);
+    const arenaMat = trackMat(new THREE.MeshStandardMaterial({ color: zArena.floorColor, roughness: 0.88, metalness: 0.07 }));
+    const arenaMesh = new THREE.Mesh(arenaGeo, arenaMat);
+    arenaMesh.position.set(zArena.x, (zArena.y || 24) + 0.06, zArena.z);
+    arenaMesh.receiveShadow = true;
+    group.add(arenaMesh);
+  }
+
+  // Oynanabilir bölge dış çerçeve çizgisi
   const pb = level.playableBounds;
   const borderPts = [
     new THREE.Vector3(pb.minX, 0.16, pb.minZ),
@@ -279,7 +346,7 @@ export function createLevelVisual(config, interactables = []) {
   const pbMat = trackMat(new THREE.LineBasicMaterial({ color: 0xa13b3b, transparent: true, opacity: 0.7 }));
   group.add(new THREE.LineLoop(pbGeo, pbMat));
 
-  // === 2. TEKRARLAYAN NESNELER: INSTANCED MESH (Cesetler, Kırık Mızraklar, Moloz) ===
+  // === 2. TEKRARLAYAN NESNELER: INSTANCED MESH (Cesetler, Mızraklar, Moloz, Kafesler, Tezgâhlar) ===
   const dummyObj = new THREE.Object3D();
   const decor = level.decorInstances;
 
@@ -357,13 +424,140 @@ export function createLevelVisual(config, interactables = []) {
     group.add(rubbleMesh);
   }
 
+  // 2D. Pazar Meydanı: 9 Parmaklıklı Köle Kafesi (InstancedMesh)
+  const cages = decor.cages || [];
+  if (cages.length > 0) {
+    const capGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    const barGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    const ironMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x383e49, roughness: 0.55, metalness: 0.55 }));
+    const barMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.42, metalness: 0.72 }));
+
+    const cageCapMesh = new THREE.InstancedMesh(capGeo, ironMat, cages.length * 2);
+    const barsPerCage = 16;
+    const cageBarMesh = new THREE.InstancedMesh(barGeo, barMat, cages.length * barsPerCage);
+    cageCapMesh.castShadow = true;
+    cageCapMesh.receiveShadow = true;
+    cageBarMesh.castShadow = true;
+
+    let capIdx = 0;
+    let barIdx = 0;
+    for (let i = 0; i < cages.length; i++) {
+      const c = cages[i];
+      const half = c.size * 0.5 - 1.2;
+      const barH = c.height - 2.4;
+
+      // Alt & üst kafes çerçeve tabanı
+      dummyObj.rotation.set(0, 0, 0);
+      dummyObj.scale.set(c.size, 1.8, c.size);
+      dummyObj.position.set(c.x, 0.9, c.z);
+      dummyObj.updateMatrix();
+      cageCapMesh.setMatrixAt(capIdx++, dummyObj.matrix);
+
+      dummyObj.position.set(c.x, c.height - 0.9, c.z);
+      dummyObj.updateMatrix();
+      cageCapMesh.setMatrixAt(capIdx++, dummyObj.matrix);
+
+      // 4 kenar boyunca parmaklık çubukları (köşeler dahil 16 adet)
+      for (let side = 0; side < 4; side++) {
+        for (let k = 0; k < 4; k++) {
+          const frac = -1 + (k * 2) / 4;
+          let ox = 0;
+          let oz = 0;
+          if (side === 0) { ox = frac * half; oz = half; }
+          else if (side === 1) { ox = half; oz = -frac * half; }
+          else if (side === 2) { ox = -frac * half; oz = -half; }
+          else { ox = -half; oz = frac * half; }
+
+          const isCorner = k === 0;
+          const thick = isCorner ? 1.8 : 1.0;
+          dummyObj.position.set(c.x + ox, 1.8 + barH * 0.5, c.z + oz);
+          dummyObj.rotation.set(0, 0, 0);
+          dummyObj.scale.set(thick, barH, thick);
+          dummyObj.updateMatrix();
+          cageBarMesh.setMatrixAt(barIdx++, dummyObj.matrix);
+        }
+      }
+    }
+    cageCapMesh.instanceMatrix.needsUpdate = true;
+    cageBarMesh.instanceMatrix.needsUpdate = true;
+    group.add(cageCapMesh, cageBarMesh);
+  }
+
+  // 2E. Pazar Meydanı: 7 Pazar Tezgâhı (InstancedMesh)
+  const stalls = decor.stalls || [];
+  if (stalls.length > 0) {
+    const counterMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x6b4e36, roughness: 0.86, metalness: 0.05 }));
+    const poleMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x4c3726, roughness: 0.82, metalness: 0.08 }));
+    const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.02 }));
+
+    const counterMesh = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(1, 1, 1)), counterMat, stalls.length);
+    const poleMesh = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(1, 1, 1)), poleMat, stalls.length * 4);
+    const canopyMesh = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(1, 1, 1)), canopyMat, stalls.length);
+
+    counterMesh.castShadow = true;
+    counterMesh.receiveShadow = true;
+    poleMesh.castShadow = true;
+    canopyMesh.castShadow = true;
+
+    const tmpCol = new THREE.Color();
+    let pIdx = 0;
+
+    for (let i = 0; i < stalls.length; i++) {
+      const st = stalls[i];
+      dummyObj.position.set(st.x, 4.2, st.z);
+      dummyObj.rotation.set(0, 0, 0);
+      dummyObj.scale.set(st.w - 4, 8.4, st.d * 0.58);
+      dummyObj.updateMatrix();
+      counterMesh.setMatrixAt(i, dummyObj.matrix);
+
+      const pxOff = st.w * 0.5 - 2.2;
+      const pzOff = st.d * 0.5 - 2.2;
+      const poles = [[-pxOff, -pzOff], [pxOff, -pzOff], [-pxOff, pzOff], [pxOff, pzOff]];
+      for (const [ox, oz] of poles) {
+        dummyObj.position.set(st.x + ox, st.height * 0.5, st.z + oz);
+        dummyObj.rotation.set(0, 0, 0);
+        dummyObj.scale.set(1.8, st.height, 1.8);
+        dummyObj.updateMatrix();
+        poleMesh.setMatrixAt(pIdx++, dummyObj.matrix);
+      }
+
+      dummyObj.position.set(st.x, st.height - 0.5, st.z);
+      dummyObj.rotation.set(0.11, 0, 0);
+      dummyObj.scale.set(st.w, 2.2, st.d);
+      dummyObj.updateMatrix();
+      canopyMesh.setMatrixAt(i, dummyObj.matrix);
+      canopyMesh.setColorAt(i, tmpCol.setHex(st.canopyColor || 0x7c4f3d));
+    }
+
+    counterMesh.instanceMatrix.needsUpdate = true;
+    poleMesh.instanceMatrix.needsUpdate = true;
+    canopyMesh.instanceMatrix.needsUpdate = true;
+    if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
+    group.add(counterMesh, poleMesh, canopyMesh);
+  }
+
+  // 2F. 8 Basamaklı Kale Rampası (Tek birleştirilmiş BufferGeometry)
+  const rampSteps = decor.rampSteps || [];
+  if (rampSteps.length > 0) {
+    const { geo: rampGeo } = mergeColoredBoxSpecs(rampSteps);
+    trackGeo(rampGeo);
+    const rampMat = trackMat(new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.9,
+      metalness: 0.06,
+    }));
+    const rampMesh = new THREE.Mesh(rampGeo, rampMat);
+    rampMesh.castShadow = true;
+    rampMesh.receiveShadow = true;
+    group.add(rampMesh);
+  }
+
   // === 3. YAPILAR VE KAMERA SAYDAMLIĞI ("engel" etiketli birleştirilmiş yapılar) ===
   const occluderGroups = new Map();
   const staticBoxes = [];
 
   for (const box of level.colliders) {
-    // Sandık özel etkileşim nesnesi olarak çizilir (çarpışma kutusu üstüne ikinci kutu çizme)
-    if (box.kind === 'chest') continue;
+    if (box.kind === 'chest' || box.renderViaInstance || box.dynamicDoor) continue;
 
     if (box.occluder) {
       const gid = box.occluderGroupId || box.id;
@@ -414,12 +608,54 @@ export function createLevelVisual(config, interactables = []) {
     });
   }
 
-  // === 4. ETKİLEŞİM NESNELERİ (Parlayan Kılıç Cesedi, Sandık, Genel Kol) ===
+  // Açılabilir Kısayol Kapısı (parmaklıklı ahşap sürgülü kapı, koldan açılınca yukarı kalkar)
+  let shortcutDoorGroup = null;
+  let shortcutDoorProgress = 0;
+  let cachedShortcutDoorBox = null;
+  const shortcutDoorSpec = level.colliders.find((b) => b.id === 'shortcut-gate-door');
+  if (shortcutDoorSpec) {
+    shortcutDoorGroup = new THREE.Group();
+    shortcutDoorGroup.position.set(shortcutDoorSpec.x, 0, shortcutDoorSpec.z);
+
+    const doorWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.84, metalness: 0.08 }));
+    const doorIronMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x353b46, roughness: 0.48, metalness: 0.65 }));
+
+    const slab = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(shortcutDoorSpec.width - 2, shortcutDoorSpec.height, 10)),
+      doorWoodMat
+    );
+    slab.position.y = shortcutDoorSpec.height * 0.5;
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    shortcutDoorGroup.add(slab);
+
+    for (const yRatio of [0.25, 0.72]) {
+      const band = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(shortcutDoorSpec.width, 4.5, 13)),
+        doorIronMat
+      );
+      band.position.y = shortcutDoorSpec.height * yRatio;
+      shortcutDoorGroup.add(band);
+    }
+
+    for (let k = -2; k <= 2; k++) {
+      const bar = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(2.2, shortcutDoorSpec.height - 4, 12.5)),
+        doorIronMat
+      );
+      bar.position.set(k * 16, shortcutDoorSpec.height * 0.5, 0);
+      shortcutDoorGroup.add(bar);
+    }
+
+    group.add(shortcutDoorGroup);
+  }
+
+  // === 4. ETKİLEŞİM NESNELERİ (Parlayan Kılıç Cesedi, Sandık, Kısayol Kolu) ===
   const interactVisuals = [];
 
   for (const item of interactables) {
     const root = new THREE.Group();
-    root.position.set(item.x, 0, item.z);
+    root.position.set(item.x, item.y || 0, item.z);
     group.add(root);
 
     if (item.type === 'weapon_pickup') {
@@ -548,26 +784,48 @@ export function createLevelVisual(config, interactables = []) {
         goldMat,
         chestRing,
       });
-    } else if (item.type === 'lever') {
+    } else if (item.type === 'lever' || item.type === 'shortcut_lever') {
       const baseMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x4b5260, roughness: 0.6, metalness: 0.4 }));
-      const rodMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xc99c4a, roughness: 0.4, metalness: 0.7 }));
+      const rodMat = trackMat(new THREE.MeshStandardMaterial({
+        color: 0xe6b55c,
+        emissive: 0x805a19,
+        emissiveIntensity: 0.45,
+        roughness: 0.36,
+        metalness: 0.72,
+      }));
 
-      const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5, 3, 5)), baseMat);
-      plinth.position.y = 1.5;
+      const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.5, 3.2, 5.5)), baseMat);
+      plinth.position.y = 1.6;
+      plinth.castShadow = true;
       root.add(plinth);
 
       const leverPivot = new THREE.Group();
-      leverPivot.position.y = 3;
+      leverPivot.position.y = 3.2;
       root.add(leverPivot);
 
-      const rod = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.0, 9.0, 1.0)), rodMat);
-      rod.position.y = 4.5;
+      const rod = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 10.0, 1.1)), rodMat);
+      rod.position.y = 5.0;
+      rod.castShadow = true;
       leverPivot.add(rod);
+
+      const leverRingMat = trackMat(new THREE.MeshBasicMaterial({
+        color: 0xf2bf63,
+        transparent: true,
+        opacity: 0.44,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }));
+      const leverRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(6.8, 8.0, 24)), leverRingMat);
+      leverRing.rotation.x = -Math.PI * 0.5;
+      leverRing.position.y = 0.14;
+      root.add(leverRing);
 
       interactVisuals.push({
         id: item.id,
-        type: 'lever',
+        type: item.type,
         leverPivot,
+        rodMat,
+        leverRing,
       });
     }
   }
@@ -575,7 +833,7 @@ export function createLevelVisual(config, interactables = []) {
   let animTime = 0;
   let lastOccludedCount = 0;
 
-  function sync(cameraPos, charPos, currentInteractables = [], rawDt = 0.016) {
+  function sync(cameraPos, charPos, currentInteractables = [], rawDt = 0.016, currentColliders = null) {
     animTime += rawDt;
 
     // 1) Kamera ile karakter arasına giren "engel" yapıları yumuşakça %65 saydam yap
@@ -583,7 +841,7 @@ export function createLevelVisual(config, interactables = []) {
     const targetOpacity = occCfg?.targetOpacity ?? 0.35;
     const smooth = occCfg?.fadeSmoothness ?? 12;
     const padXZ = occCfg?.padXZ ?? 3.5;
-    const charY = occCfg?.charTargetHeight ?? 11;
+    const charY = (charPos.y || 0) + (occCfg?.charTargetHeight ?? 11);
     const alpha = rawDt > 0 ? (1 - Math.exp(-smooth * rawDt)) : 1;
 
     let occCount = 0;
@@ -624,7 +882,29 @@ export function createLevelVisual(config, interactables = []) {
     }
     lastOccludedCount = occCount;
 
-    // 2) Etkileşim nesnelerini senkronize et
+    // 2) Kısayol sürgülü kapı animasyonu
+    if (shortcutDoorGroup && currentColliders) {
+      if (!cachedShortcutDoorBox) {
+        for (let i = 0; i < currentColliders.length; i++) {
+          if (currentColliders[i].id === 'shortcut-gate-door') {
+            cachedShortcutDoorBox = currentColliders[i];
+            break;
+          }
+        }
+      }
+      if (cachedShortcutDoorBox) {
+        const doorTarget = cachedShortcutDoorBox.enabled === false ? 1 : 0;
+        const doorAlpha = rawDt > 0 ? clamp(rawDt * 2.6, 0, 1) : 1;
+        if (shortcutDoorProgress < doorTarget) {
+          shortcutDoorProgress = Math.min(doorTarget, shortcutDoorProgress + doorAlpha);
+        } else if (shortcutDoorProgress > doorTarget) {
+          shortcutDoorProgress = Math.max(doorTarget, shortcutDoorProgress - doorAlpha);
+        }
+        shortcutDoorGroup.position.y = shortcutDoorProgress * 64;
+      }
+    }
+
+    // 3) Etkileşim nesnelerini senkronize et
     for (let i = 0; i < interactVisuals.length; i++) {
       const vis = interactVisuals[i];
       const state = currentInteractables[i];
@@ -648,8 +928,10 @@ export function createLevelVisual(config, interactables = []) {
         vis.lidPivot.rotation.x = -1.28 * clamp(state.openProgress, 0, 1);
         vis.chestRing.visible = !state.consumed;
         vis.goldMat.emissiveIntensity = state.consumed ? 0 : 0.42;
-      } else if (vis.type === 'lever') {
-        vis.leverPivot.rotation.z = state.toggled ? -0.55 : 0.55;
+      } else if (vis.type === 'lever' || vis.type === 'shortcut_lever') {
+        vis.leverPivot.rotation.z = state.toggled ? -0.58 : 0.52;
+        if (vis.leverRing) vis.leverRing.visible = !state.consumed;
+        if (vis.rodMat) vis.rodMat.emissiveIntensity = state.consumed ? 0.08 : 0.48;
       }
     }
 

@@ -745,6 +745,78 @@ body {
   background: #e96c5a;
 }
 
+.dot-boss {
+  background: #ff4757;
+  box-shadow: 0 0 4px rgba(255, 71, 87, 0.85);
+}
+
+/* Boss Arenası Can Barı (Üst Orta) */
+.boss-hp-panel {
+  position: fixed;
+  top: calc(max(14px, env(safe-area-inset-top)) + 44px);
+  left: 50%;
+  width: min(360px, 42vw);
+  transform: translate3d(-50%, -8px, 0);
+  padding: 6px 12px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(212, 152, 74, 0.45);
+  background: rgba(13, 15, 21, 0.84);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 21;
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.boss-hp-panel.is-visible {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0);
+}
+
+.boss-hp-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+  font: 800 11px/1 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.1em;
+}
+
+.boss-hp-name {
+  color: #f4d89a;
+}
+
+.boss-hp-value {
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.boss-hp-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.boss-hp-trail,
+.boss-hp-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+}
+
+.boss-hp-trail {
+  background: rgba(255, 202, 120, 0.72);
+}
+
+.boss-hp-fill {
+  background: linear-gradient(90deg, #8c1e28, #de3e48);
+}
+
 .status-toast {
   position: fixed;
   top: max(14px, env(safe-area-inset-top));
@@ -799,4 +871,13 @@ body {
 .status-toast.is-interact {
   border-color: rgba(216, 164, 84, 0.78);
   color: #f4ead6;
+}
+
+.status-toast.is-boss-victory {
+  border-color: rgba(247, 203, 94, 0.95);
+  color: #ffebb0;
+  background: rgba(42, 20, 20, 0.92);
+  font-size: 14px;
+  padding: 9px 20px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
 }

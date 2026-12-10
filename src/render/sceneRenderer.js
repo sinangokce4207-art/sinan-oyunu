@@ -1,4 +1,5 @@
 import * as THREE from '../../vendor/three/three.module.js';
+import { createBossVisual } from './bossVisual.js';
 import { createCharacterVisual } from './characterVisual.js';
 import { createCheckpointVisuals } from './checkpointVisual.js';
 import { createDummyVisuals } from './dummyVisual.js';
@@ -255,6 +256,13 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
     enemyVisuals.sync(combatState.enemies, false);
   }
 
+  // Boss ("Havari") ve Sis Kapısı
+  const bossVisual = combatState?.bossState ? createBossVisual(config, combatState.bossState) : null;
+  if (bossVisual) {
+    scene.add(bossVisual.group);
+    bossVisual.sync(combatState.bossState, false, 0, 0);
+  }
+
   // Karakter görseli
   const characterVisual = createCharacterVisual(config);
   scene.add(characterVisual.group);
@@ -274,7 +282,13 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
   function render(camera, characterState, currentCombatState = combatState, debugMode = false, simDt = 0.016, rawDt = 0.016) {
     characterVisual.sync(characterState, currentCombatState, simDt);
     if (levelVisual) {
-      levelVisual.sync(camera.position, characterState, currentCombatState?.interactables || [], rawDt);
+      levelVisual.sync(
+        camera.position,
+        characterState,
+        currentCombatState?.interactables || [],
+        rawDt,
+        worldState.colliders
+      );
     }
     if (dummyVisuals && currentCombatState) {
       dummyVisuals.sync(currentCombatState.dummies);
@@ -287,6 +301,9 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
         currentCombatState.lockOn?.targetId ?? null
       );
     }
+    if (bossVisual && currentCombatState?.bossState) {
+      bossVisual.sync(currentCombatState.bossState, debugMode, simDt, rawDt);
+    }
     if (checkpointVisuals && currentCombatState) {
       checkpointVisuals.sync(currentCombatState.checkpoints, currentCombatState.activeCheckpoint.id, rawDt);
     }
@@ -294,9 +311,10 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
 
     // Gölge titremesini önlemek için gölge hedefini texel adımlarına yuvarla
     const snapX = Math.round(characterState.x / texelWorldSize) * texelWorldSize;
+    const snapY = characterState.y || 0;
     const snapZ = Math.round(characterState.z / texelWorldSize) * texelWorldSize;
-    dirLight.target.position.set(snapX, 0, snapZ);
-    dirLight.position.set(snapX + lightOffset.x, lightOffset.y, snapZ + lightOffset.z);
+    dirLight.target.position.set(snapX, snapY, snapZ);
+    dirLight.position.set(snapX + lightOffset.x, snapY + lightOffset.y, snapZ + lightOffset.z);
 
     renderer.render(scene, camera);
   }
@@ -311,6 +329,7 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
     checkpointVisuals?.dispose();
     dummyVisuals?.dispose();
     enemyVisuals?.dispose();
+    bossVisual?.dispose();
     vfx.dispose();
     groundMesh.geometry.dispose();
     groundMesh.material.dispose();
