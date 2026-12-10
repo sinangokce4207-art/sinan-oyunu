@@ -7,7 +7,7 @@ function clamp(value, min, max) {
   return value < min ? min : (value > max ? max : value);
 }
 
-function normalizeAngleDelta(angle) {
+export function normalizeAngleDelta(angle) {
   let diff = angle;
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
@@ -69,14 +69,18 @@ export function createWorldState(config) {
   }
 
   const radius = config.character.radius;
+  const worldHalfW = config.world.width * 0.5;
+  const worldHalfD = config.world.depth * 0.5;
   const bounds = {
-    minX: -config.world.width * 0.5 + radius,
-    maxX: config.world.width * 0.5 - radius,
-    minZ: -config.world.depth * 0.5 + radius,
-    maxZ: config.world.depth * 0.5 - radius,
+    minX: -worldHalfW + radius,
+    maxX: worldHalfW - radius,
+    minZ: -worldHalfD + radius,
+    maxZ: worldHalfD - radius,
   };
 
   return {
+    worldHalfW,
+    worldHalfD,
     bounds,
     colliders,
     character: {
@@ -93,17 +97,27 @@ export function createWorldState(config) {
   };
 }
 
-function resolveCircleAabbCollisions(character, colliders) {
-  const r = character.radius;
+export function clampEntityToBounds(entity, worldState) {
+  const r = entity.radius || 0;
+  const minX = -worldState.worldHalfW + r;
+  const maxX = worldState.worldHalfW - r;
+  const minZ = -worldState.worldHalfD + r;
+  const maxZ = worldState.worldHalfD - r;
+  entity.x = clamp(entity.x, minX, maxX);
+  entity.z = clamp(entity.z, minZ, maxZ);
+}
+
+export function resolveCircleAabbCollisions(entity, colliders) {
+  const r = entity.radius;
   const rSq = r * r;
 
   for (let pass = 0; pass < 3; pass++) {
     for (let i = 0; i < colliders.length; i++) {
       const box = colliders[i];
-      const closestX = clamp(character.x, box.minX, box.maxX);
-      const closestZ = clamp(character.z, box.minZ, box.maxZ);
-      const dx = character.x - closestX;
-      const dz = character.z - closestZ;
+      const closestX = clamp(entity.x, box.minX, box.maxX);
+      const closestZ = clamp(entity.z, box.minZ, box.maxZ);
+      const dx = entity.x - closestX;
+      const dz = entity.z - closestZ;
       const distSq = dx * dx + dz * dz;
 
       if (distSq >= rSq) continue;
@@ -111,29 +125,59 @@ function resolveCircleAabbCollisions(character, colliders) {
       if (distSq > 1e-8) {
         const dist = Math.sqrt(distSq);
         const push = r - dist;
-        character.x += (dx / dist) * push;
-        character.z += (dz / dist) * push;
+        entity.x += (dx / dist) * push;
+        entity.z += (dz / dist) * push;
       } else {
         // Merkez kutunun içinde kaldıysa en yakın kenardan dışarı it.
-        const toLeft = Math.abs(character.x - box.minX);
-        const toRight = Math.abs(box.maxX - character.x);
-        const toTop = Math.abs(character.z - box.minZ);
-        const toBottom = Math.abs(box.maxZ - character.z);
+        const toLeft = Math.abs(entity.x - box.minX);
+        const toRight = Math.abs(box.maxX - entity.x);
+        const toTop = Math.abs(entity.z - box.minZ);
+        const toBottom = Math.abs(box.maxZ - entity.z);
         const minPen = Math.min(toLeft, toRight, toTop, toBottom);
 
-        if (minPen === toLeft) character.x = box.minX - r;
-        else if (minPen === toRight) character.x = box.maxX + r;
-        else if (minPen === toTop) character.z = box.minZ - r;
-        else character.z = box.maxZ + r;
+        if (minPen === toLeft) entity.x = box.minX - r;
+        else if (minPen === toRight) entity.x = box.maxX + r;
+        else if (minPen === toTop) entity.z = box.minZ - r;
+        else entity.z = box.maxZ + r;
       }
     }
   }
 }
 
-export function stepWorld(worldState, inputMove, dt, config, combatState = null) {
+export function resolveCircleCircleCollisions(entity, circleTargets) {
+  if (!circleTargets || circleTargets.length === 0) return;
+
+  for (let i = 0; i < circleTargets.length; i++) {
+    const other = circleTargets[i];
+    if (other.alive === false) continue;
+
+    const minDist = entity.radius + other.radius;
+    const dx = entity.x - other.x;
+    const dz = entity.z - other.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq >= minDist * minDist) continue;
+
+    if (distSq > 1e-8) {
+      const dist = Math.sqrt(distSq);
+      const push = minDist - dist;
+      entity.x += (dx / dist) * push;
+      entity.z += (dz / dist) * push;
+    } else {
+      entity.z += minDist;
+    }
+  }
+}
+
+export function stepWorld(worldState, inputMove, dt, config, motionOptions = null) {
   if (dt <= 0) return;
 
   const char = worldState.character;
+  const speedMultiplier = motionOptions?.speedMultiplier ?? 1;
+  const canTurn = motionOptions?.canTurn ?? true;
+  const overrideVelocity = motionOptions?.overrideVelocity ?? null;
+  const overrideTargetYaw = motionOptions?.overrideTargetYaw ?? null;
+  const activeDummies = motionOptions?.activeDummies ?? null;
+
   let mx = inputMove.x || 0;
   let my = inputMove.y || 0;
 
@@ -144,39 +188,22 @@ export function stepWorld(worldState, inputMove, dt, config, combatState = null)
   }
 
   const moveMag = Math.min(rawMag, 1);
-  char.moveMagnitude = moveMag;
 
-  const isDodging = Boolean(combatState && combatState.dodge.active);
-  const atkPhase = combatState ? combatState.attack.phase : 'idle';
-  const isAttacking = atkPhase !== 'idle';
-
-  if (isDodging) {
-    const dodgeSpeed = config.dodge.distance / (config.dodge.durationMs / 1000);
-    char.vx = combatState.dodge.dirX * dodgeSpeed;
-    char.vz = combatState.dodge.dirZ * dodgeSpeed;
+  if (overrideVelocity) {
+    char.vx = overrideVelocity.vx;
+    char.vz = overrideVelocity.vz;
+    char.moveMagnitude = Math.hypot(char.vx, char.vz) > 1e-4 ? 1 : 0;
   } else {
-    const speedScale = isAttacking ? config.combat.attackMoveSpeedRatio : 1;
-    const speed = config.character.moveSpeed * speedScale;
+    char.moveMagnitude = moveMag;
     // Ekran yukarı (my > 0) => dünya -Z yönü (kameranın baktığı yön).
+    const speed = config.character.moveSpeed * speedMultiplier;
     char.vx = mx * speed;
     char.vz = -my * speed;
   }
 
-  const activeColliders = combatState
-    ? worldState.colliders.concat(
-        combatState.dummies
-          .filter((d) => d.alive)
-          .map((d) => ({
-            minX: d.x - d.radius,
-            maxX: d.x + d.radius,
-            minZ: d.z - d.radius,
-            maxZ: d.z + d.radius,
-          }))
-      )
-    : worldState.colliders;
-
-  if (isDodging || moveMag > 1e-4) {
-    const stepDistance = Math.hypot(char.vx * dt, char.vz * dt);
+  const velMag = Math.hypot(char.vx, char.vz);
+  if (velMag > 1e-4) {
+    const stepDistance = velMag * dt;
     const maxStep = Math.max(char.radius * 0.45, 0.5);
     const substeps = Math.max(1, Math.ceil(stepDistance / maxStep));
     const subDt = dt / substeps;
@@ -185,23 +212,27 @@ export function stepWorld(worldState, inputMove, dt, config, combatState = null)
       char.x += char.vx * subDt;
       char.z += char.vz * subDt;
 
-      resolveCircleAabbCollisions(char, activeColliders);
-
-      char.x = clamp(char.x, worldState.bounds.minX, worldState.bounds.maxX);
-      char.z = clamp(char.z, worldState.bounds.minZ, worldState.bounds.maxZ);
+      resolveCircleAabbCollisions(char, worldState.colliders);
+      resolveCircleCircleCollisions(char, activeDummies);
+      clampEntityToBounds(char, worldState);
     }
+  } else {
+    resolveCircleAabbCollisions(char, worldState.colliders);
+    resolveCircleCircleCollisions(char, activeDummies);
+    clampEntityToBounds(char, worldState);
+  }
 
-    // Saldırı sırasında sadece hazırlık (windup) evresinde dönebilir; yuvarlanmada dönemez.
-    const canTurn = !isDodging && (!isAttacking || atkPhase === 'windup');
-    if (canTurn && moveMag > 1e-4) {
+  if (canTurn) {
+    if (overrideTargetYaw !== null && overrideTargetYaw !== undefined) {
+      const deltaYaw = normalizeAngleDelta(overrideTargetYaw - char.yaw);
+      const turnAlpha = 1 - Math.exp(-config.character.turnSpeed * 1.4 * dt);
+      char.yaw += deltaYaw * turnAlpha;
+    } else if (!overrideVelocity && moveMag > 1e-4) {
+      // Karakter lokal +Z yönü ön işaretini taşır: atan2(vx, vz) bu ekseni hareket yönüne hizalar.
       const targetYaw = Math.atan2(char.vx, char.vz);
       const deltaYaw = normalizeAngleDelta(targetYaw - char.yaw);
       const turnAlpha = 1 - Math.exp(-config.character.turnSpeed * dt);
       char.yaw += deltaYaw * turnAlpha;
     }
-  } else {
-    resolveCircleAabbCollisions(char, activeColliders);
-    char.x = clamp(char.x, worldState.bounds.minX, worldState.bounds.maxX);
-    char.z = clamp(char.z, worldState.bounds.minZ, worldState.bounds.maxZ);
   }
 }

@@ -1,140 +1,250 @@
-// Harici ses dosyası kullanmadan Web Audio API ile üretilen dövüş sesleri.
-// Tarayıcı kuralı gereği ses bağlamı ilk kullanıcı dokunuşu/tuşuyla açılır.
+// Web Audio API ile tamamen kod üzerinden üretilen sesler (harici ses dosyası yoktur).
+// Tarayıcı kuralı gereği ses bağlamı ilk kullanıcı dokunuşunda / tuş basışında açılır.
 
-export function createSoundEngine() {
+export function createSoundEngine(config) {
   let ctx = null;
+  let masterGain = null;
   let noiseBuffer = null;
 
   function ensureContext() {
+    if (typeof window === 'undefined') return null;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+
     if (!ctx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return null;
-      ctx = new AudioCtx();
-    }
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
-    if (!noiseBuffer && ctx) {
-      const length = Math.floor(ctx.sampleRate * 0.35);
-      noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
-      const data = noiseBuffer.getChannelData(0);
-      for (let i = 0; i < length; i++) {
-        data[i] = Math.random() * 2 - 1;
+      try {
+        ctx = new AudioCtx();
+        masterGain = ctx.createGain();
+        masterGain.gain.value = config.combat.audio.masterVolume;
+        masterGain.connect(ctx.destination);
+
+        // Tek seferlik 1 saniyelik beyaz gürültü tamponu
+        const length = Math.floor(ctx.sampleRate * 1.0);
+        noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < length; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+      } catch {
+        ctx = null;
+        return null;
       }
     }
+
     return ctx;
   }
 
   function unlock() {
-    ensureContext();
-  }
-
-  window.addEventListener('pointerdown', unlock, { once: true, passive: true });
-  window.addEventListener('keydown', unlock, { once: true, passive: true });
-
-  function playSwing(isHeavy = false) {
-    const audio = ensureContext();
-    if (!audio || !noiseBuffer) return;
-
-    const now = audio.currentTime;
-    const duration = isHeavy ? 0.24 : 0.14;
-
-    const src = audio.createBufferSource();
-    src.buffer = noiseBuffer;
-
-    const filter = audio.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.Q.value = isHeavy ? 2.2 : 3.0;
-    filter.frequency.setValueAtTime(isHeavy ? 520 : 980, now);
-    filter.frequency.exponentialRampToValueAtTime(isHeavy ? 160 : 280, now + duration);
-
-    const gain = audio.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(isHeavy ? 0.28 : 0.18, now + 0.025);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(audio.destination);
-
-    src.start(now);
-    src.stop(now + duration);
-  }
-
-  function playHit(isHeavy = false) {
-    const audio = ensureContext();
-    if (!audio) return;
-
-    const now = audio.currentTime;
-    const duration = isHeavy ? 0.22 : 0.12;
-
-    // Gövde darbesi (alçak frekanslı vuruş)
-    const osc = audio.createOscillator();
-    osc.type = isHeavy ? 'triangle' : 'sine';
-    osc.frequency.setValueAtTime(isHeavy ? 145 : 210, now);
-    osc.frequency.exponentialRampToValueAtTime(isHeavy ? 42 : 68, now + duration);
-
-    const oscGain = audio.createGain();
-    oscGain.gain.setValueAtTime(isHeavy ? 0.42 : 0.26, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-
-    osc.connect(oscGain);
-    oscGain.connect(audio.destination);
-    osc.start(now);
-    osc.stop(now + duration);
-
-    // Keskin temas çıtırtısı
-    if (noiseBuffer) {
-      const src = audio.createBufferSource();
-      src.buffer = noiseBuffer;
-
-      const filter = audio.createBiquadFilter();
-      filter.type = 'highpass';
-      filter.frequency.setValueAtTime(isHeavy ? 900 : 1400, now);
-
-      const nGain = audio.createGain();
-      nGain.gain.setValueAtTime(isHeavy ? 0.22 : 0.13, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-
-      src.connect(filter);
-      filter.connect(nGain);
-      nGain.connect(audio.destination);
-      src.start(now);
-      src.stop(now + 0.065);
+    const c = ensureContext();
+    if (!c) return;
+    if (c.state === 'suspended') {
+      c.resume().catch(() => {});
     }
   }
 
-  function playDodge() {
-    const audio = ensureContext();
-    if (!audio || !noiseBuffer) return;
+  function isReady() {
+    return ctx && masterGain && noiseBuffer && ctx.state === 'running';
+  }
 
-    const now = audio.currentTime;
-    const duration = 0.16;
+  function playSwing(isHeavy = false, comboIndex = 1) {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = isHeavy ? 0.22 : 0.125;
 
-    const src = audio.createBufferSource();
+    // Hava kesme gürültüsü (bandpass tarama)
+    const src = ctx.createBufferSource();
     src.buffer = noiseBuffer;
 
-    const filter = audio.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(750, now);
-    filter.frequency.exponentialRampToValueAtTime(220, now + duration);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = isHeavy ? 1.8 : 2.3;
+    const comboPitchBoost = 1 + ((comboIndex || 1) - 1) * 0.12;
+    const startFreq = (isHeavy ? 640 : 1120) * comboPitchBoost;
+    const endFreq = isHeavy ? 150 : 320;
+    filter.frequency.setValueAtTime(startFreq, now);
+    filter.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
 
-    const gain = audio.createGain();
+    const gain = ctx.createGain();
+    const peak = isHeavy ? 0.44 : 0.30;
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.14, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    gain.gain.linearRampToValueAtTime(peak, now + dur * 0.22);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(audio.destination);
+    gain.connect(masterGain);
 
     src.start(now);
-    src.stop(now + duration);
+    src.stop(now + dur + 0.02);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+
+    // Hafif metalik bıçak tınısı
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isHeavy ? 220 : 360 * comboPitchBoost, now);
+    osc.frequency.exponentialRampToValueAtTime(isHeavy ? 85 : 150, now + dur);
+
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.001, now);
+    oscGain.gain.linearRampToValueAtTime(isHeavy ? 0.12 : 0.07, now + 0.015);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(oscGain);
+    oscGain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      oscGain.disconnect();
+    };
+  }
+
+  function playHit(isHeavy = false) {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = isHeavy ? 0.19 : 0.105;
+
+    // Gövde darbesi (sub-bass / orta vuruş)
+    const osc = ctx.createOscillator();
+    osc.type = isHeavy ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isHeavy ? 138 : 175, now);
+    osc.frequency.exponentialRampToValueAtTime(isHeavy ? 32 : 48, now + dur);
+
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(isHeavy ? 0.65 : 0.44, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(oscGain);
+    oscGain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      oscGain.disconnect();
+    };
+
+    // Keskin temas çıtırtısı
+    const burstDur = isHeavy ? 0.095 : 0.055;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(isHeavy ? 1450 : 2050, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + burstDur);
+    filter.Q.value = 1.2;
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(isHeavy ? 0.52 : 0.34, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + burstDur);
+
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(masterGain);
+    src.start(now);
+    src.stop(now + burstDur + 0.02);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      nGain.disconnect();
+    };
+  }
+
+  function playDummyDefeat() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = 0.22;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(45, now + dur);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.exponentialRampToValueAtTime(180, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  function playRoll() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = 0.20;
+
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(160, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.26, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(masterGain);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  function playStaminaEmpty() {
+    if (!isReady()) return;
+    const now = ctx.currentTime;
+    const dur = 0.075;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(80, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
   }
 
   return {
+    unlock,
     playSwing,
     playHit,
-    playDodge,
+    playDummyDefeat,
+    playRoll,
+    playStaminaEmpty,
   };
 }

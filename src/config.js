@@ -101,6 +101,13 @@ export const CONFIG = Object.freeze({
     characterBodyColor: 0x4a556a,
     characterTrimColor: 0x8d99b0,
     characterFrontColor: 0xf2bf63,
+    swordBladeColor: 0xcbd3e0,
+    swordGuardColor: 0xd8a454,
+    swordGripColor: 0x3b2c24,
+    trailLightColor: 0xf5d693,
+    trailHeavyColor: 0xf07846,
+    dummyBodyColor: 0x6b5344,
+    dummyTrimColor: 0x454e5e,
     fogNear: 1800,
     fogFar: 7500,
   }),
@@ -110,89 +117,93 @@ export const CONFIG = Object.freeze({
     fpsSampleWindowMs: 250,
   }),
 
-  // --- AŞAMA 2: DÖVÜŞ, YUVARLANMA, STAMİNA VE TEST KUKLALARI ---
-  stamina: Object.freeze({
-    max: 100,
-    regenDelayMs: 700,      // Kullanım sonrası bekleme süresi (ms)
-    regenPerSec: 35,        // Saniyede dolum miktarı
-  }),
-
-  dodge: Object.freeze({
-    durationMs: 400,        // Toplam yuvarlanma süresi (ms)
-    invulnerableMs: 250,    // İlk 250 ms dokunulmazlık (i-frame)
-    distance: 30,           // Yaklaşık ileri gidilen mesafe (birim)
-    staminaCost: 20,
-  }),
-
+  // Aşama 2: Dövüş hissi, saldırılar, yuvarlanma, stamina, kuklalar, sarsıntı ve ses ayarları
   combat: Object.freeze({
-    inputBufferMs: 150,     // Toparlanma sonundaki girdi tamponu (ms)
-    attackMoveSpeedRatio: 0.20, // Saldırırken karakter hızı (%20)
-    assistRange: 25,        // Hafif yardımcı nişan menzili (birim)
-    assistConeDeg: 60,      // Hafif yardımcı nişan koni açısı (derece)
-    hitStop: Object.freeze({
-      lightMs: 50,          // Hafif vuruş duraksaması (ms)
-      heavyMs: 110,         // Ağır vuruş duraksaması (ms)
-      timeScale: 0.04,      // Duraksama sırasındaki zaman ölçeği
+    stamina: Object.freeze({
+      max: 100,
+      regenDelayMs: 700,      // Harcama sonrası bekleme süresi (ms)
+      regenPerSecond: 35,     // Dolum hızı (birim/saniye)
     }),
-    cameraShake: Object.freeze({
-      lightIntensity: 1.4,  // Hafif vuruş kamera sarsıntısı
-      heavyIntensity: 3.6,  // Ağır vuruş kamera sarsıntısı
-      decayRate: 18,        // Sarsıntı sönümlenme hızı (1/sn)
+
+    attackMoveSpeedMultiplier: 0.2, // Saldırırken normal hızın %20'si
+    inputBufferMs: 150,             // Toparlanma sonu girdi tamponu (ms)
+    comboWindowMs: 280,             // Kombo zinciri bekleme penceresi (ms)
+
+    aimAssist: Object.freeze({
+      range: 25,              // Yardımcı nişan menzili (birim)
+      coneAngleDeg: 60,       // Toplam koni açısı (±30°)
+      turnStrength: 0.72,     // Hedefe yumuşak yönelme oranı (0..1)
     }),
-    lightCombo: Object.freeze([
-      Object.freeze({
-        windupMs: 120,
-        activeMs: 80,
-        recoveryMs: 220,
-        damage: 10,
-        staminaCost: 12,
-        range: 14,
-        arcDeg: 115,
-        knockback: 7,
-      }),
-      Object.freeze({
-        windupMs: 120,
-        activeMs: 80,
-        recoveryMs: 220,
-        damage: 10,
-        staminaCost: 12,
-        range: 14,
-        arcDeg: 120,
-        knockback: 8,
-      }),
-      Object.freeze({
-        windupMs: 135,
-        activeMs: 90,
-        recoveryMs: 250,
-        damage: 14,
-        staminaCost: 12,
-        range: 15,
-        arcDeg: 135,
-        knockback: 12,
-      }),
-    ]),
-    heavyAttack: Object.freeze({
-      windupMs: 350,
-      activeMs: 100,
-      recoveryMs: 450,
+
+    light: Object.freeze({
+      comboCount: 3,
+      windupMs: 120,          // Hazırlık (ms)
+      activeMs: 80,           // Vuruş / aktif (ms)
+      recoveryMs: 220,        // Toparlanma (ms)
+      damage: 10,
+      staminaCost: 12,
+      range: 14,              // Vuruş yayı menzili (birim)
+      arcAngleDeg: 118,       // Vuruş yayı açısı (derece)
+      knockback: 6.5,         // Kukla geri itilme mesafesi (birim)
+      swings: Object.freeze([
+        Object.freeze({ startDeg: -76, endDeg: 82,  tiltRad: 0.08 }),
+        Object.freeze({ startDeg: 82,  endDeg: -76, tiltRad: -0.08 }),
+        Object.freeze({ startDeg: -96, endDeg: 104, tiltRad: 0.18 }),
+      ]),
+    }),
+
+    heavy: Object.freeze({
+      windupMs: 350,          // Hazırlık (ms)
+      activeMs: 100,          // Vuruş / aktif (ms)
+      recoveryMs: 450,        // Toparlanma (ms)
       damage: 28,
       staminaCost: 28,
-      range: 16,
-      arcDeg: 135,
-      knockback: 22,
+      range: 16,              // Vuruş yayı menzili (birim)
+      arcAngleDeg: 138,       // Vuruş yayı açısı (derece)
+      knockback: 16.0,        // Ağır saldırı geri itilme mesafesi (birim)
+      swing: Object.freeze({ startDeg: -108, endDeg: 112, tiltRad: 0.24 }),
     }),
-  }),
 
-  dummies: Object.freeze({
-    maxHp: 100,
-    radius: 5,
-    height: 20,
-    respawnMs: 4000,
-    knockbackDecay: 12,
-    spawns: Object.freeze([
-      Object.freeze({ id: 'dummy-1', x: -32, z: -48 }),
-      Object.freeze({ id: 'dummy-2', x: 34,  z: -42 }),
-      Object.freeze({ id: 'dummy-3', x: 0,   z: -74 }),
-    ]),
+    roll: Object.freeze({
+      durationMs: 400,        // Toplam yuvarlanma süresi (ms)
+      distance: 30,           // İleri gidilen mesafe (birim)
+      staminaCost: 20,
+      invulnerableMs: 250,    // İlk 250 ms dokunulmazlık (i-frame)
+      flashFrequencyHz: 18,   // Dokunulmazlık yanıp sönme frekansı
+    }),
+
+    hitStop: Object.freeze({
+      lightMs: 50,
+      heavyMs: 110,
+      timeScale: 0,           // 0 = tam donma
+    }),
+
+    cameraShake: Object.freeze({
+      lightIntensity: 1.6,
+      lightDurationMs: 115,
+      heavyIntensity: 4.2,
+      heavyDurationMs: 215,
+      frequencyHz: 38,
+    }),
+
+    dummies: Object.freeze({
+      radius: 5,
+      height: 20,
+      maxHp: 100,
+      respawnDelayMs: 4000,   // Ölünce yeniden doğma süresi (ms)
+      flashDurationMs: 110,   // Vurulunca beyaz parlama süresi (ms)
+      wobbleDurationMs: 380,  // Sallanma animasyonu süresi (ms)
+      wobbleMaxAngleRad: 0.30,
+      knockbackDecay: 14,     // Geri itilme sönümleme katsayısı
+      spawns: Object.freeze([
+        Object.freeze({ id: 'dummy-1', x: 0,   z: -42 }),
+        Object.freeze({ id: 'dummy-2', x: -38, z: -26 }),
+        Object.freeze({ id: 'dummy-3', x: 40,  z: -22 }),
+      ]),
+    }),
+
+    audio: Object.freeze({
+      masterVolume: 0.34,
+    }),
   }),
 });

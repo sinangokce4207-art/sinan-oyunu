@@ -3,7 +3,17 @@ import { createCharacterVisual } from './characterVisual.js';
 import { createDummyVisuals } from './dummyVisual.js';
 
 // Sahne kurulumu: tek bir düzlem üzerinde shader tabanlı anti-aliased 100/1000 ızgarası,
-// mesafe referans kutuları (500, 2000, 5000), test engelleri, takipçi gölge ışığı ve karakter.
+// mesafe referans kutuları (500, 2000, 5000), test engelleri, 3 test kuklası, takipçi gölge ışığı ve karakter.
+
+const _projVec = new THREE.Vector3();
+
+export function projectWorldToScreen(x, y, z, camera, viewWidth, viewHeight, out = { x: 0, y: 0, visible: false }) {
+  _projVec.set(x, y, z).project(camera);
+  out.visible = _projVec.z >= -1 && _projVec.z <= 1;
+  out.x = (_projVec.x * 0.5 + 0.5) * viewWidth;
+  out.y = (-_projVec.y * 0.5 + 0.5) * viewHeight;
+  return out;
+}
 
 function createGroundMesh(config) {
   const { width, depth, gridMinorStep, gridMajorStep, boundaryVisualWidth } = config.world;
@@ -206,9 +216,10 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
   scene.add(colliderGroup);
 
   // Test kuklaları
-  const dummyVisuals = combatState ? createDummyVisuals(combatState.dummies) : null;
+  const dummyVisuals = combatState ? createDummyVisuals(config, combatState.dummies) : null;
   if (dummyVisuals) {
     scene.add(dummyVisuals.group);
+    dummyVisuals.sync(combatState.dummies);
   }
 
   // Karakter görseli
@@ -223,10 +234,10 @@ export function createSceneRenderer(canvas, config, worldState, combatState = nu
     renderer.setSize(width, height, false);
   }
 
-  function render(camera, characterState, currentCombatState = null) {
+  function render(camera, characterState, currentCombatState = combatState) {
     characterVisual.sync(characterState, currentCombatState);
     if (dummyVisuals && currentCombatState) {
-      dummyVisuals.sync(currentCombatState.dummies, camera);
+      dummyVisuals.sync(currentCombatState.dummies);
     }
 
     // Gölge titremesini önlemek için gölge hedefini texel adımlarına yuvarla

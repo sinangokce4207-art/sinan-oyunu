@@ -1,22 +1,29 @@
 import { CONFIG } from './config.js';
-import { createWorldState, stepWorld } from './game/worldLogic.js';
-import { createCombatState, stepCombat } from './game/combatLogic.js';
 import { createSoundEngine } from './audio/soundEngine.js';
+import {
+  createCombatState,
+  queueCombatAction,
+  stepCombat,
+} from './game/combatLogic.js';
+import { createWorldState, stepWorld } from './game/worldLogic.js';
 import { createInputManager } from './input/inputManager.js';
 import { createCameraController } from './render/cameraController.js';
-import { createSceneRenderer } from './render/sceneRenderer.js';
+import {
+  createSceneRenderer,
+  projectWorldToScreen,
+} from './render/sceneRenderer.js';
 import { createHud } from './ui/hud.js';
 
 function bootstrap() {
   const canvas = document.getElementById('game-canvas');
   const worldState = createWorldState(CONFIG);
   const combatState = createCombatState(CONFIG);
-  const sound = createSoundEngine();
+  const soundEngine = createSoundEngine(CONFIG);
 
-  const initialWidth = Math.max(1, window.innerWidth);
-  const initialHeight = Math.max(1, window.innerHeight);
+  let viewWidth = Math.max(1, window.innerWidth);
+  let viewHeight = Math.max(1, window.innerHeight);
 
-  const cameraController = createCameraController(CONFIG, initialWidth / initialHeight);
+  const cameraController = createCameraController(CONFIG, viewWidth / viewHeight);
   const sceneRenderer = createSceneRenderer(canvas, CONFIG, worldState, combatState);
 
   let hud = null;
@@ -27,10 +34,21 @@ function bootstrap() {
     return nextAngle;
   }
 
+  function handleUserGesture() {
+    soundEngine.unlock();
+  }
+
+  function handleCombatAction(actionType) {
+    soundEngine.unlock();
+    queueCombatAction(combatState, actionType, CONFIG);
+  }
+
   hud = createHud({
     config: CONFIG,
     initialAngleDeg: cameraController.getState().targetAngleDeg,
     onToggleCameraAngle: handleToggleCameraAngle,
+    onCombatAction: handleCombatAction,
+    onUserGesture: handleUserGesture,
   });
 
   const input = createInputManager({
@@ -38,24 +56,21 @@ function bootstrap() {
     config: CONFIG,
     onToggleCameraAngle: handleToggleCameraAngle,
     onZoomDelta: (delta) => cameraController.adjustZoom(delta),
-    actionButtons: {
-      attack: document.getElementById('btn-attack'),
-      heavy: document.getElementById('btn-heavy'),
-      dodge: document.getElementById('btn-dodge'),
-    },
+    onCombatAction: handleCombatAction,
+    onUserGesture: handleUserGesture,
   });
 
   function onResize() {
-    const w = Math.max(1, window.innerWidth);
-    const h = Math.max(1, window.innerHeight);
-    cameraController.resize(w, h);
-    sceneRenderer.resize(w, h);
+    viewWidth = Math.max(1, window.innerWidth);
+    viewHeight = Math.max(1, window.innerHeight);
+    cameraController.resize(viewWidth, viewHeight);
+    sceneRenderer.resize(viewWidth, viewHeight);
   }
 
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', onResize);
 
-  // Mobil PWA tam ekran modunda mümkünse yatay yönlendirmeyi kilitle (desteklemeyen tarayıcılarda sessizce geç).
+  // Mobil PWA tam ekran modunda mümkünse yatay yönlendirmeyi kilitle.
   function tryLockLandscape() {
     if (screen.orientation && typeof screen.orientation.lock === 'function') {
       screen.orientation.lock('landscape').catch(() => {});
@@ -78,31 +93,36 @@ function bootstrap() {
           height: worldState.character.height,
           speed: worldState.character.speed,
         },
-        combat: {
-          stamina: combatState.stamina.current,
-          attackPhase: combatState.attack.phase,
-          attackKind: combatState.attack.kind,
-          comboIndex: combatState.attack.comboIndex,
-          dodging: combatState.dodge.active,
-          invulnerable: combatState.dodge.invulnerable,
-          dummies: combatState.dummies.map((d) => ({
-            id: d.id,
-            hp: d.hp,
-            alive: d.alive,
-            x: d.x,
-            z: d.z,
-          })),
-        },
         camera: cam,
         world: {
           width: CONFIG.world.width,
           depth: CONFIG.world.depth,
           colliderCount: worldState.colliders.length,
         },
+        combat: {
+          stamina: combatState.stamina.current,
+          actionType: combatState.action.type,
+          actionPhase: combatState.action.phase,
+          comboIndex: combatState.action.comboIndex,
+          isInvulnerable: combatState.action.isInvulnerable,
+          hitStopTimer: combatState.hitStopTimer,
+        },
+        dummies: combatState.dummies.map((d) => ({
+          id: d.id,
+          x: d.x,
+          z: d.z,
+          hp: d.hp,
+          alive: d.alive,
+          respawnTimer: d.respawnTimer,
+        })),
         fps: fpsInfo,
       };
     },
   });
+
+  function projectToView(x, y, z, out) {
+    return projectWorldToScreen(x, y, z, cameraController.camera, viewWidth, viewHeight, out);
+  }
 
   let lastTimeMs = performance.now();
 
@@ -111,42 +131,46 @@ function bootstrap() {
     lastTimeMs = nowMs;
 
     const moveVector = input.getMoveVector();
-    const actions = input.consumeActionInputs();
-
-    const { effectiveDt, events } = stepCombat(
+    const { simDt, motionOptions, events } = stepCombat(
       combatState,
-      worldState.character,
-      actions,
+      worldState,
       moveVector,
       rawDt,
       CONFIG
     );
 
-    stepWorld(worldState, moveVector, effectiveDt, CONFIG, combatState);
-    cameraController.update(worldState.character.x, worldState.character.z, rawDt);
+    stepWorld(worldState, moveVector, simDt, CONFIG, motionOptions);
 
-    if (events.dodged) {
-      sound.playDodge();
-    }
-    for (const swing of events.swings) {
-      sound.playSwing(swing.kind === 'heavy');
-    }
-    if (events.hits.length > 0) {
-      const hasHeavy = events.hits.some((h) => h.kind === 'heavy');
-      sound.playHit(hasHeavy);
-      cameraController.addShake(
-        hasHeavy
-          ? CONFIG.combat.cameraShake.heavyIntensity
-          : CONFIG.combat.cameraShake.lightIntensity
-      );
-      hud.spawnDamageNumbers(events.hits, cameraController.camera);
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (ev.type === 'swing') {
+        soundEngine.playSwing(ev.attackType === 'heavy', ev.comboIndex);
+      } else if (ev.type === 'hit') {
+        soundEngine.playHit(ev.isHeavy);
+        const shakeCfg = CONFIG.combat.cameraShake;
+        cameraController.addShake(
+          ev.isHeavy ? shakeCfg.heavyIntensity : shakeCfg.lightIntensity,
+          ev.isHeavy ? shakeCfg.heavyDurationMs : shakeCfg.lightDurationMs,
+          ev.dirX,
+          ev.dirZ
+        );
+        hud.spawnDamageNumber(ev.x, ev.y + 2.4, ev.z, ev.damage, ev.isHeavy);
+      } else if (ev.type === 'dummyDefeated') {
+        soundEngine.playDummyDefeat();
+      } else if (ev.type === 'roll') {
+        soundEngine.playRoll();
+      } else if (ev.type === 'staminaEmpty') {
+        soundEngine.playStaminaEmpty();
+      }
     }
 
+    cameraController.update(worldState.character.x, worldState.character.z, simDt, rawDt);
     sceneRenderer.render(cameraController.camera, worldState.character, combatState);
 
     hud.updateFps(nowMs);
     hud.updateJoystick(input.getJoystickVisualState());
-    hud.updateStamina(combatState.stamina);
+    hud.updateStamina(combatState.stamina, combatState, CONFIG, rawDt);
+    hud.updateWorldOverlay(combatState.dummies, projectToView, viewWidth, viewHeight, rawDt);
 
     requestAnimationFrame(frame);
   }

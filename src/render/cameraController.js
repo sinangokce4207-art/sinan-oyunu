@@ -2,7 +2,7 @@ import * as THREE from '../../vendor/three/three.module.js';
 
 // 2.5D Sabit yönelimli (dönmeyen) perspektif kamera denetleyicisi:
 // - Yükseklik açıları: 56° ve 64° (0° = yatay, 90° = tam tepeden)
-// - Yumuşak karakter takibi, yumuşak açı geçişi ve sınırlı yumuşak yakınlaştırma.
+// - Yumuşak karakter takibi, yumuşak açı geçişi, sınırlı yakınlaştırma ve hızlı sönen kamera sarsıntısı.
 
 function clamp(v, min, max) {
   return v < min ? min : (v > max ? max : v);
@@ -27,25 +27,41 @@ export function createCameraController(config, aspect) {
   let followZ = config.character.spawnZ;
   const lookY = config.character.height * 0.5;
 
+  // Kamera sarsıntısı durumu
   let shakeIntensity = 0;
-  let shakeOffsetX = 0;
-  let shakeOffsetY = 0;
+  let shakeDuration = 0.001;
+  let shakeRemaining = 0;
+  let shakeTime = 0;
+  let shakeDirX = 0;
+  let shakeDirZ = 0;
 
-  function applyTransform() {
+  function applyTransform(shakeOffsetX = 0, shakeOffsetY = 0, shakeOffsetZ = 0) {
     const rad = THREE.MathUtils.degToRad(currentAngleDeg);
     const offsetY = currentDistance * Math.sin(rad);
     const offsetZ = currentDistance * Math.cos(rad);
 
-    camera.position.set(
-      followX + shakeOffsetX,
-      lookY + offsetY + shakeOffsetY,
-      followZ + offsetZ
-    );
-    camera.lookAt(followX + shakeOffsetX, lookY + shakeOffsetY * 0.5, followZ);
+    const lookAtX = followX + shakeOffsetX;
+    const lookAtY = lookY + shakeOffsetY;
+    const lookAtZ = followZ + shakeOffsetZ;
+
+    camera.position.set(lookAtX, lookAtY + offsetY, lookAtZ + offsetZ);
+    camera.lookAt(lookAtX, lookAtY, lookAtZ);
   }
 
-  function addShake(intensity) {
-    shakeIntensity = Math.max(shakeIntensity, intensity);
+  function addShake(intensity, durationMs, dirX = 0, dirZ = 0) {
+    const durSec = Math.max(durationMs / 1000, 0.01);
+    const currentPower = shakeRemaining > 0 ? shakeIntensity * (shakeRemaining / shakeDuration) : 0;
+
+    if (intensity >= currentPower) {
+      shakeIntensity = intensity;
+      shakeDuration = durSec;
+      shakeRemaining = durSec;
+      shakeTime = 0;
+      shakeDirX = dirX;
+      shakeDirZ = dirZ;
+    } else {
+      shakeRemaining = Math.max(shakeRemaining, durSec * 0.65);
+    }
   }
 
   function toggleAngle() {
@@ -67,7 +83,7 @@ export function createCameraController(config, aspect) {
     camera.updateProjectionMatrix();
   }
 
-  function update(targetX, targetZ, dt) {
+  function update(targetX, targetZ, dt, rawDt = dt) {
     if (dt > 0) {
       const followAlpha = 1 - Math.exp(-config.camera.followSmoothness * dt);
       const angleAlpha = 1 - Math.exp(-config.camera.angleSmoothness * dt);
@@ -77,19 +93,28 @@ export function createCameraController(config, aspect) {
       followZ += (targetZ - followZ) * followAlpha;
       currentAngleDeg += (targetAngleDeg - currentAngleDeg) * angleAlpha;
       currentDistance += (targetDistance - currentDistance) * zoomAlpha;
-
-      if (shakeIntensity > 0.01) {
-        shakeOffsetX = (Math.random() * 2 - 1) * shakeIntensity;
-        shakeOffsetY = (Math.random() * 2 - 1) * shakeIntensity * 0.7;
-        shakeIntensity *= Math.exp(-config.combat.cameraShake.decayRate * dt);
-      } else {
-        shakeIntensity = 0;
-        shakeOffsetX = 0;
-        shakeOffsetY = 0;
-      }
     }
 
-    applyTransform();
+    let shakeOffsetX = 0;
+    let shakeOffsetY = 0;
+    let shakeOffsetZ = 0;
+
+    if (shakeRemaining > 0 && rawDt > 0) {
+      shakeRemaining = Math.max(0, shakeRemaining - rawDt);
+      shakeTime += rawDt;
+
+      const tNorm = shakeRemaining / shakeDuration;
+      const decay = tNorm * tNorm;
+      const freq = config.combat.cameraShake.frequencyHz * Math.PI * 2;
+      const amp = shakeIntensity * decay;
+
+      const kick = Math.sin((1 - tNorm) * Math.PI) * 0.55;
+      shakeOffsetX = (Math.sin(shakeTime * freq) * 0.78 + shakeDirX * kick) * amp;
+      shakeOffsetY = Math.cos(shakeTime * freq * 1.29) * 0.48 * amp;
+      shakeOffsetZ = (Math.sin(shakeTime * freq * 1.47) * 0.65 + shakeDirZ * kick) * amp;
+    }
+
+    applyTransform(shakeOffsetX, shakeOffsetY, shakeOffsetZ);
   }
 
   function getState() {
@@ -99,6 +124,7 @@ export function createCameraController(config, aspect) {
       targetAngleDeg,
       currentDistance,
       targetDistance,
+      shakeRemaining,
     };
   }
 

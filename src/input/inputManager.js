@@ -5,17 +5,18 @@ function clamp(v, min, max) {
   return v < min ? min : (v > max ? max : v);
 }
 
-export function createInputManager({ canvas, config, onToggleCameraAngle, onZoomDelta, actionButtons = null }) {
+export function createInputManager({
+  canvas,
+  config,
+  onToggleCameraAngle,
+  onZoomDelta,
+  onCombatAction,
+  onUserGesture,
+}) {
   const keys = new Set();
 
   // Dokunma durumları: pointerId -> { x, y, startX, startY }
   const activeTouches = new Map();
-
-  const pendingActions = {
-    lightPressed: false,
-    heavyPressed: false,
-    dodgePressed: false,
-  };
 
   const joystick = {
     pointerId: null,
@@ -105,6 +106,7 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
   }
 
   function onPointerDown(event) {
+    onUserGesture?.();
     if (!isTouchLikePointer(event)) return;
     if (event.target && event.target.closest && event.target.closest('[data-ui="true"]')) {
       return;
@@ -210,6 +212,7 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
   }
 
   function onKeyDown(event) {
+    onUserGesture?.();
     const code = event.code;
     if (code === 'KeyC' && !event.repeat) {
       onToggleCameraAngle?.();
@@ -217,18 +220,18 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
     }
 
     if (code === 'KeyJ' && !event.repeat) {
-      pendingActions.lightPressed = true;
+      onCombatAction?.('light');
       return;
     }
-
     if (code === 'KeyK' && !event.repeat) {
-      pendingActions.heavyPressed = true;
+      onCombatAction?.('heavy');
       return;
     }
-
-    if (code === 'Space' && !event.repeat) {
+    if (code === 'Space') {
       event.preventDefault();
-      pendingActions.dodgePressed = true;
+      if (!event.repeat) {
+        onCombatAction?.('roll');
+      }
       return;
     }
 
@@ -239,36 +242,6 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
       keys.add(code);
     }
   }
-
-  function bindActionButton(el, actionKey) {
-    if (!el) return null;
-    const onDown = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      pendingActions[actionKey] = true;
-      el.classList.add('is-pressed');
-    };
-    const onUp = (event) => {
-      event.stopPropagation();
-      el.classList.remove('is-pressed');
-    };
-    el.addEventListener('pointerdown', onDown, { passive: false });
-    el.addEventListener('pointerup', onUp);
-    el.addEventListener('pointercancel', onUp);
-    el.addEventListener('pointerleave', onUp);
-    return () => {
-      el.removeEventListener('pointerdown', onDown);
-      el.removeEventListener('pointerup', onUp);
-      el.removeEventListener('pointercancel', onUp);
-      el.removeEventListener('pointerleave', onUp);
-    };
-  }
-
-  const unbindButtons = [
-    bindActionButton(actionButtons?.attack, 'lightPressed'),
-    bindActionButton(actionButtons?.heavy, 'heavyPressed'),
-    bindActionButton(actionButtons?.dodge, 'dodgePressed'),
-  ].filter(Boolean);
 
   function onKeyUp(event) {
     keys.delete(event.code);
@@ -342,18 +315,6 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
     };
   }
 
-  function consumeActionInputs() {
-    const snapshot = {
-      lightPressed: pendingActions.lightPressed,
-      heavyPressed: pendingActions.heavyPressed,
-      dodgePressed: pendingActions.dodgePressed,
-    };
-    pendingActions.lightPressed = false;
-    pendingActions.heavyPressed = false;
-    pendingActions.dodgePressed = false;
-    return snapshot;
-  }
-
   function dispose() {
     canvas.removeEventListener('pointerdown', onPointerDown);
     window.removeEventListener('pointermove', onPointerMove);
@@ -364,12 +325,10 @@ export function createInputManager({ canvas, config, onToggleCameraAngle, onZoom
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', clearInputs);
     document.removeEventListener('visibilitychange', onVisibilityChange);
-    for (const unbind of unbindButtons) unbind();
   }
 
   return {
     getMoveVector,
-    consumeActionInputs,
     getJoystickVisualState,
     dispose,
   };
